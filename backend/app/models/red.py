@@ -92,6 +92,11 @@ class AgentPlan(UUIDMixin, TimestampMixin, OrgMixin, Base):
     approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     rejected_reason: Mapped[str] = mapped_column(Text, default="")
     expired_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    idempotency_key: Mapped[Optional[str]] = mapped_column(String(120), nullable=True, index=True)
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    review_summary: Mapped[dict] = mapped_column(JSON, default=dict)
+    strategy: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
 class AgentPlanVersion(UUIDMixin, OrgMixin, Base):
@@ -121,6 +126,13 @@ class AgentTask(UUIDMixin, TimestampMixin, OrgMixin, Base):
     max_attempts: Mapped[int] = mapped_column(default=3)
     heartbeat_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     version: Mapped[int] = mapped_column(default=1)
+    last_error: Mapped[str] = mapped_column(Text, default="")
+    result_summary: Mapped[str] = mapped_column(Text, default="")
+    output: Mapped[dict] = mapped_column(JSON, default=dict)
+    evidence_ids: Mapped[list] = mapped_column(JSON, default=list)
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    dedupe_key: Mapped[str] = mapped_column(String(160), default="", index=True)
 
 
 class AgentTaskDependency(Base):
@@ -176,3 +188,66 @@ class EvidenceFile(UUIDMixin, OrgMixin, Base):
     sha256: Mapped[str] = mapped_column(String(64), default="")
     size_bytes: Mapped[int] = mapped_column(default=0)
     mime_type: Mapped[str] = mapped_column(String(80), default="")
+
+
+class ToolExecution(UUIDMixin, TimestampMixin, OrgMixin, Base):
+    """工具执行记录：真实进程/内置探针每次执行的可追溯证据。"""
+    __tablename__ = "tool_executions"
+    task_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
+    plan_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
+    tool_key: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    target_host: Mapped[str] = mapped_column(String(160), default="")
+    target_port: Mapped[int] = mapped_column(default=0)
+    status: Mapped[str] = mapped_column(String(20), default="running")
+    command: Mapped[str] = mapped_column(Text, default="")
+    exit_code: Mapped[Optional[int]] = mapped_column(nullable=True)
+    duration_ms: Mapped[int] = mapped_column(default=0)
+    raw_output: Mapped[str] = mapped_column(Text, default="")
+    structured_result: Mapped[dict] = mapped_column(JSON, default=dict)
+    error_code: Mapped[str] = mapped_column(String(60), default="")
+    evidence_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    actor_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+
+
+class AgentReplayRecord(UUIDMixin, TimestampMixin, OrgMixin, Base):
+    """规划复盘：成功/失败路径、无效探测与规避建议，候选知识来源。"""
+    __tablename__ = "agent_replay_records"
+    plan_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    summary: Mapped[dict] = mapped_column(JSON, default=dict)
+    lessons: Mapped[str] = mapped_column(Text, default="")
+    candidate_knowledge_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+
+
+class SandboxNode(UUIDMixin, TimestampMixin, OrgMixin, Base):
+    __tablename__ = "sandbox_nodes"
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    endpoint: Mapped[str] = mapped_column(String(255), default="")
+    status: Mapped[str] = mapped_column(String(20), default="unknown")
+    capacity: Mapped[int] = mapped_column(default=1)
+    last_heartbeat_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SandboxRun(UUIDMixin, TimestampMixin, OrgMixin, Base):
+    __tablename__ = "sandbox_runs"
+    node_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
+    sample_name: Mapped[str] = mapped_column(String(200), default="")
+    sample_sha256: Mapped[str] = mapped_column(String(64), default="")
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    result: Mapped[dict] = mapped_column(JSON, default=dict)
+    evidence_ids: Mapped[list] = mapped_column(JSON, default=list)
+    requested_by: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ReportExport(UUIDMixin, TimestampMixin, OrgMixin, Base):
+    __tablename__ = "report_exports"
+    job_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    report_type: Mapped[str] = mapped_column(String(40), default="risk")
+    format: Mapped[str] = mapped_column(String(20), default="html")
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    storage_ref: Mapped[str] = mapped_column(String(500), default="")
+    sha256: Mapped[str] = mapped_column(String(64), default="")
+    size_bytes: Mapped[int] = mapped_column(default=0)
+    filters: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_by: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)

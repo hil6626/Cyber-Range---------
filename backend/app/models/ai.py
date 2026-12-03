@@ -62,6 +62,10 @@ class KnowledgeDocument(UUIDMixin, TimestampMixin, OrgMixin, Base):
     content_hash: Mapped[str] = mapped_column(String(64), default="")
     review_status: Mapped[str] = mapped_column(String(20), default="pending")  # pending/approved/rejected/withdrawn
     version: Mapped[int] = mapped_column(default=1)
+    commit_sha: Mapped[str] = mapped_column(String(64), default="")
+    size_bytes: Mapped[int] = mapped_column(default=0)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    extraction_mode: Mapped[str] = mapped_column(String(30), default="rule_based")
 
 
 class SourceCodeChunk(UUIDMixin, OrgMixin, Base):
@@ -76,8 +80,10 @@ class SourceCodeChunk(UUIDMixin, OrgMixin, Base):
 class KnowledgeEntity(UUIDMixin, OrgMixin, Base):
     __tablename__ = "knowledge_entities"
     document_id: Mapped[str] = mapped_column(ForeignKey("knowledge_documents.id"), nullable=False, index=True)
-    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
     entity_type: Mapped[str] = mapped_column(String(40), default="")
+    attributes: Mapped[dict] = mapped_column(JSON, default=dict)
+    chunk_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
 
 
 class KnowledgeRelation(UUIDMixin, OrgMixin, Base):

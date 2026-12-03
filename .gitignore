@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+backend/security_platform.db
+backend/test_platform.db
+backend/*.log
+
+# Node
+node_modules/
+frontend/dist/
+frontend/*.log
+
+# 环境与秘密（.env 不得提交）
+.env
+deployment/.env
+
+# 编辑器/系统
+.vscode/
+.DS_Store

@@ -1,0 +1,6 @@
+.venv
+__pycache__
+*.pyc
+security_platform.db
+smoke_log.txt
+.git

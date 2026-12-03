@@ -1,0 +1,27 @@
+# ===== 后端运行依赖（生产基线，版本下限对齐第一/二部分交付）=====
+# Web 框架
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.30,<1.0
+
+# 数据层
+sqlalchemy>=2.0.30,<3.0
+greenlet>=3.1,<4.0
+alembic>=1.14,<2.0
+psycopg[binary]>=3.2,<4.0          # PostgreSQL 17 生产驱动
+aiosqlite>=0.20,<1.0               # 仅本地开发/演示用 SQLite，生产不使用
+
+# 数据验证与配置
+pydantic>=2.10,<3.0
+pydantic-settings>=2.7,<3.0
+
+# 认证与密码哈希（Argon2id）
+python-jose[cryptography]>=3.3,<4.0
+argon2-cffi>=23.1,<25.0
+
+# 缓存/队列（生产 Redis；本地未配置时降级）
+redis>=5.2,<6.0
+
+# ===== 测试依赖 =====
+pytest>=8.0,<9.0
+pytest-asyncio>=0.23,<1.0
+httpx>=0.27,<1.0

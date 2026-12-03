@@ -1,0 +1,19 @@
+E:\Cyber Range 红蓝对抗演习平台\backend\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+  from starlette.testclient import TestClient as TestClient  # noqa
+2026-12-03 13:09:19,561 INFO security_platform 应用启动完成 env=development db=sqlite+aiosqlite:///./security_platform.db
+
+=== 冒烟测试结果 ===
+[PASS] health-live - {"status":"alive"}
+[PASS] login - {"success":true,"code":"OK","message":"请求成功","request_id":null,"data":{"access_token":"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI1NWQ3OWUwOC1jYTc0LTQyYjEt
+[PASS] me - {"success":true,"code":"OK","message":"请求成功","request_id":null,"data":{"id":"55d79e08-ca74-42b1-95f7-e00496e2497a","username":"admin","display_name":"System Adm
+[PASS] assets-list - total=1
+[PASS] plan-create - {"success":true,"code":"ACCEPTED","message":"规划草案已生成，待人工审批","request_id":null,"data":{"plan_id":"5607bfd7-ec46-42b7-a5c5-5afa1ace0697","name":"示例安全配置核查","object
+[PASS] plan-approve - {"success":true,"code":"OK","message":"规划已审批","request_id":null,"data":{"plan_id":"5607bfd7-ec46-42b7-a5c5-5afa1ace0697","name":"示例安全配置核查","objective":"检查授权资产的安
+[PASS] plans-list 
+[PASS] risk-create - {"success":true,"code":"CREATED","message":"风险已登记","request_id":null,"data":{"id":"b70b1b42-626c-4640-ac50-1029f53260d5","status":"open"},"meta":{"timestamp":"2
+[PASS] risks-list 
+[PASS] system-services 
+[PASS] audit-events 
+[PASS] login-bad-password-rejected - {"success":false,"code":"AUTH_INVALID_CREDENTIALS","message":"用户名或密码错误","request_id":null,"details":{},"meta":{"timestamp":"2026-12-03T05:09:20.068548+00:00"}}
+
+合计 12 项，失败 0 项

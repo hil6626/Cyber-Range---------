@@ -52,6 +52,9 @@ class KnowledgeRepository(UUIDMixin, TimestampMixin, OrgMixin, Base):
     enabled: Mapped[bool] = mapped_column(default=True)
     last_commit_sha: Mapped[str] = mapped_column(String(64), default="")
     status: Mapped[str] = mapped_column(String(20), default="active")
+    sync_status: Mapped[str] = mapped_column(String(20), default="idle")
+    last_sync_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
 
 
 class KnowledgeDocument(UUIDMixin, TimestampMixin, OrgMixin, Base):

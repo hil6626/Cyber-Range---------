@@ -54,23 +54,23 @@ def _lock(plan_id: str) -> asyncio.Lock:
 async def start_plan(db, plan_id: str, principal: dict, schedule: bool = True) -> AgentPlan:
     plan = await agent_service._get_plan(db, plan_id, principal["organization_id"])
     if plan.status == "awaiting_approval":
-        raise agent_service.approval_required()
+        raise approval_required()
     if plan.status not in ("approved", "queued", "failed"):
-        raise agent_service.resource_conflict(f"规划状态 {plan.status} 不可启动")
+        raise resource_conflict(f"规划状态 {plan.status} 不可启动")
 
     runtime = await runtime_config.get_all(db, plan.organization_id)
     if not runtime.get("automation_enabled", False):
-        raise policy_service.policy_denied("全局自动执行总开关已关闭")
+        raise policy_denied("全局自动执行总开关已关闭")
     if not runtime.get("planner_enabled", True):
-        raise policy_service.policy_denied("Agent 规划引擎开关已关闭")
+        raise policy_denied("Agent 规划引擎开关已关闭")
 
     for asset_id in plan.asset_ids:
-        await agent_service.authorization_service.verify_asset(
+        await authorization_service.verify_asset(
             db, plan.organization_id, asset_id, plan.authorization_version, plan.task_type
         )
     policy = policy_service.evaluate_plan(plan.task_type, plan.objective, plan.constraints)
     if not policy["allowed"]:
-        raise policy_service.policy_denied("；".join(policy["reasons"]))
+        raise policy_denied("；".join(policy["reasons"]))
 
     plan.status = "queued"
     plan.started_at = _now()
@@ -95,7 +95,7 @@ async def start_plan(db, plan_id: str, principal: dict, schedule: bool = True) -
 async def pause_plan(db, plan_id: str, principal: dict) -> AgentPlan:
     plan = await agent_service._get_plan(db, plan_id, principal["organization_id"])
     if plan.status != "running":
-        raise agent_service.resource_conflict("仅运行中的规划可暂停")
+        raise resource_conflict("仅运行中的规划可暂停")
     plan.status = "paused"
     await db.commit()
     await db.refresh(plan)
@@ -106,9 +106,9 @@ async def pause_plan(db, plan_id: str, principal: dict) -> AgentPlan:
 async def resume_plan(db, plan_id: str, principal: dict, schedule: bool = True) -> AgentPlan:
     plan = await agent_service._get_plan(db, plan_id, principal["organization_id"])
     if plan.status != "paused":
-        raise agent_service.resource_conflict("仅已暂停的规划可恢复")
+        raise resource_conflict("仅已暂停的规划可恢复")
     for asset_id in plan.asset_ids:
-        await agent_service.authorization_service.verify_asset(
+        await authorization_service.verify_asset(
             db, plan.organization_id, asset_id, plan.authorization_version, plan.task_type
         )
     plan.status = "running"
@@ -123,7 +123,7 @@ async def resume_plan(db, plan_id: str, principal: dict, schedule: bool = True) 
 async def terminate_plan(db, plan_id: str, principal: dict) -> AgentPlan:
     plan = await agent_service._get_plan(db, plan_id, principal["organization_id"])
     if plan.status in ("completed", "cancelled", "rejected"):
-        raise agent_service.resource_conflict("当前状态不可终止")
+        raise resource_conflict("当前状态不可终止")
     plan.status = "terminated"
     await db.execute(
         update(AgentTask).where(AgentTask.plan_id == plan.id,
@@ -139,10 +139,10 @@ async def terminate_plan(db, plan_id: str, principal: dict) -> AgentPlan:
 async def replan(db, plan_id: str, principal: dict, schedule: bool = True) -> dict:
     plan = await agent_service._get_plan(db, plan_id, principal["organization_id"])
     if plan.status not in ("failed", "paused", "running", "reviewing", "completed"):
-        raise agent_service.resource_conflict("当前状态不可重新规划")
+        raise resource_conflict("当前状态不可重新规划")
     runtime = await runtime_config.get_all(db, plan.organization_id)
     if not runtime.get("planner_enabled", True):
-        raise policy_service.policy_denied("Agent 规划引擎开关已关闭")
+        raise policy_denied("Agent 规划引擎开关已关闭")
 
     tasks = (await db.execute(select(AgentTask).where(AgentTask.plan_id == plan.id))).scalars().all()
     reopened = 0
@@ -587,3 +587,4 @@ async def execute_single_task(task_id: str, organization_id: str, actor_id: str)
         else:
             await _finish_task_failure(db, task, plan, result.get("summary", "失败"), actor_id)
         return result
+

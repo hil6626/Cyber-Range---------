@@ -1,6 +1,6 @@
 """认证与密码哈希：Argon2id + JWT。
 
-密码哈希使用 argon2-cffi 的 Argon2id；JWT 由 python-jose 签发/校验。
+密码哈希使用 argon2-cffi 的 Argon2id；JWT 由 PyJWT 签发/校验。
 日志与响应中不得记录密码、Token 明文。
 """
 from datetime import datetime, timedelta, timezone
@@ -8,7 +8,8 @@ from typing import Any, Dict, Optional
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError, InvalidHashError
-from jose import JWTError, jwt
+import jwt
+from jwt.exceptions import PyJWTError as JWTError
 
 from app.core.config import settings
 

@@ -2,7 +2,7 @@
 from typing import Optional
 
 from fastapi import Depends, Header
-from jose import JWTError
+from jwt.exceptions import PyJWTError as JWTError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 

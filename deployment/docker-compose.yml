@@ -31,7 +31,7 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-security_platform}
       # 管理/owner 账号只用于建库、迁移与 RLS 授予；应用连接必须使用 app_user
-      POSTGRES_USER: ${POSTGRES_ADMIN_USER:-pg_admin}
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:-db_admin}
       POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?请在 .env 配置 PostgreSQL 管理密码}
       APP_DB_USER: ${APP_DB_USER:-app_user}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:?请在 .env 配置应用数据库密码}
@@ -42,7 +42,7 @@ services:
     networks:
       - data-net
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_ADMIN_USER:-pg_admin} -d ${POSTGRES_DB:-security_platform}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_ADMIN_USER:-db_admin} -d ${POSTGRES_DB:-security_platform}"]
       interval: 10s
       timeout: 5s
       retries: 5

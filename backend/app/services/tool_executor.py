@@ -130,8 +130,6 @@ async def _probe_http(host: str, port: int, params: dict, timeout: int) -> Execu
 
     def _do() -> tuple[int, List[tuple], bytes, dict]:
         context = ssl.create_default_context()
-        context.check_hostname = False
-        context.verify_mode = ssl.CERT_NONE
         conn_cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
         conn = conn_cls(host, port, timeout=timeout, context=context) if scheme == "https" else conn_cls(host, port, timeout=timeout)
         try:
@@ -388,8 +386,6 @@ def _http_call(host: str, port: int, scheme: str, method: str, path: str,
                body: Optional[bytes] = None) -> tuple[int, List[tuple], bytes, str]:
     """单次真实 HTTP 请求；仅返回有限响应体，避免拉取大文件。"""
     context = ssl.create_default_context()
-    context.check_hostname = False
-    context.verify_mode = ssl.CERT_NONE
     if scheme == "https":
         conn = http.client.HTTPSConnection(host, port, timeout=timeout, context=context)
     else:

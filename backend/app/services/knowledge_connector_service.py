@@ -18,13 +18,13 @@ import ipaddress
 import json
 import re
 import socket
-import xml.etree.ElementTree as ET
 import zipfile
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 import httpx
+from defusedxml import ElementTree as ET
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 

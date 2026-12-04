@@ -94,7 +94,7 @@ docker compose --env-file .env -f docker-compose.yml exec -T \
   'python scripts/verify_rls.py --admin-url "$DATABASE_ADMIN_URL" --app-url "$DATABASE_URL" --json'
 ```
 **通过标准**：`RLS_CHECK=PASS`，且以下全部 PASS：
-- `app_role`：`current_user` 非 `pg_admin`，`rolsuper=false`
+- `app_role`：`current_user` 非 `db_admin`，`rolsuper=false`
 - `app_bypass_rls`：`rolbypassrls=false`
 - `rls_policies`：所有含 `organization_id` 的非豁免表都有策略且 `FORCE RLS`
 - 跨组织：B 看不到 A、A 看不到 B、A 对 B 的更新/删除影响行数为 0

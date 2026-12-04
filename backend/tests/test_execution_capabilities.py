@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import http.server
 import os
+import ssl
 import threading
 
 import pytest
@@ -142,6 +143,46 @@ def test_http_security_audit_real_request(http_target):
     assert any(f["category"] == "cookie" for f in findings)
     assert outcome.structured["request_count"] >= 1
     assert outcome.structured["non_destructive"] is True
+
+
+def test_https_probes_keep_certificate_verification_enabled(monkeypatch):
+    from app.services import tool_executor
+
+    contexts = []
+
+    class _Response:
+        status = 200
+        reason = "OK"
+
+        def read(self, _size):
+            return b""
+
+        def getheaders(self):
+            return []
+
+    class _Connection:
+        sock = None
+
+        def __init__(self, _host, _port, *, timeout, context):
+            contexts.append(context)
+
+        def request(self, *_args, **_kwargs):
+            return None
+
+        def getresponse(self):
+            return _Response()
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr(tool_executor.http.client, "HTTPSConnection", _Connection)
+    outcome = asyncio.run(tool_executor._probe_http("example.invalid", 443, {}, 5))
+    assert outcome.status == "success"
+
+    tool_executor._http_call("example.invalid", 443, "https", "GET", "/")
+    assert len(contexts) == 2
+    assert all(context.check_hostname for context in contexts)
+    assert all(context.verify_mode == ssl.CERT_REQUIRED for context in contexts)
 
 
 def test_behavior_simulation_produces_timeline(http_target):

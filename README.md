@@ -27,7 +27,7 @@
 | 层 | 技术 |
 | --- | --- |
 | 后端 | Python 3.13 / FastAPI / Pydantic 2 / SQLAlchemy 2 (async) / Alembic / Argon2id / JWT |
-| 前端 | React 18 / TypeScript / Vite 5 / Ant Design 5 / React Router 6 / Axios |
+| 前端 | React 18 / TypeScript / Vite 5 / Ant Design 5 / React Router 7 / Axios |
 | 关系库（生产） | PostgreSQL 17（UUID 主键、TIMESTAMPTZ/UTC、RLS 组织隔离） |
 | 数据设施（生产） | Redis（缓存/协调）、Qdrant（向量）、Neo4j（图谱）、S3 兼容对象存储（MinIO） |
 | 部署基线 | Docker Compose（应用服务区 / 数据服务区双网络隔离） |

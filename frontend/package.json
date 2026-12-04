@@ -1,7 +1,7 @@
 {
   "name": "security-platform-frontend",
   "private": true,
-  "version": "1.1.2",
+  "version": "1.1.3",
   "type": "module",
   "description": "Cyber Range 红蓝对抗演习平台前端（React + TypeScript + Vite + Ant Design）",
   "scripts": {

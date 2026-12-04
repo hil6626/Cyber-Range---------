@@ -1,6 +1,6 @@
 # Cyber Range 红蓝对抗演习平台（授权安全测试与威胁模拟）
 
-> 项目版本：**v1.1.2**（2026-12-04）。后端、前端、文档与 `VERSION` 已统一到该版本；当前代码事实与目标差距见 **`docs/项目现状与差距总表.md`**（详细审计证据）与 **`docs/当前进度审计与版本说明.md`**（历史审计）。
+> 项目版本：**v1.1.3**（2026-12-04）。后端、前端、文档与 `VERSION` 已统一到该版本；当前代码事实与目标差距见 **`docs/项目现状与差距总表.md`**（详细审计证据）与 **`docs/当前进度审计与版本说明.md`**（历史审计）。
 >
 > 本仓库是依据《总纲.md》与第一~第六部分交付文档落地的**可运行工程实现**。
 > 本机已验证后端闭环、前端全路由、真实 GitHub 同步、Nuclei/ffuf/自定义脚本，以及 `policy-3.0` 三态策略下的真实授权执行能力；
@@ -138,15 +138,17 @@ docker compose -f docker-compose.yml -f docker-compose.tls.yml --env-file .env u
 
 证书放 `deployment/certs/fullchain.pem`、`privkey.pem`（不入库）；如使用云负载均衡/企业反向代理终止 TLS，则保留 `docker-compose.yml` 并把 `X-Forwarded-Proto` 正确透传。
 
-## 6. 当前工程状态（v1.1.2，代码与实测证据）
+## 6. 当前工程状态（v1.1.3，代码与实测证据）
 
-- **代码规模（静态统计）**：后端 7 个模型域 / **66 张 ORM 表** / **32 个路由模块** / **190 条 OpenAPI 路径**；前端 **50 条路由**，`App.tsx` 已为全部路由映射实际页面，未使用 `Placeholder`；Alembic 链为 `f1bf1a87e3a6 → a7c3d9e1b204 → b8d4e2f9c315 → c4e8f1a2d670`。全量规范见 `docs/openapi-1.1.2.json` / `.yaml`。
-- **本轮代码级实测（2026-12-04，最终复跑）**：干净临时 SQLite 库 `pytest` **56 passed（148.30s，1 个 Starlette/httpx 兼容 warning）**；`scripts/smoke_test.py` **12/12 PASS**；`scripts/verify_concurrency.py` **PASS**（峰值并发 3/3、6/6，依赖任务顺序正确）；`scripts/verify_execution_capabilities.py` **PASS**（Web 安全审计 5 项发现、PE 静态分析未执行、日志 120 条记录、持久化只读审计、网络面 22 个监听端口、合成凭据、分段矩阵、Nuclei 10 命中、C2 回环 8 请求/无外联、EDR 覆盖与 4 个缺口、行为模拟 4/4 动作）；`scripts/probe_local.ps1` **14/14 PASS**。
-- **生产探针（本机）**：`scripts/verify_production.py` 返回 `PARTIAL`：健康/版本/登录/推荐体系/可观测通过，Redis/Qdrant/S3/Sandbox/Neo4j/GitHub 因未配置为 `BLOCKED`，不等于云端通过。
-- **前端生产构建（最终复跑）**：`tsc --noEmit && vite build` 通过，**3128 modules**，产物 `dist/assets/index-DjvIQTh9.js` 1,436.43 kB / gzip 458.08 kB；存在单 chunk 超过 500 kB 的构建警告，尚未做代码分割。
+- **代码规模（静态统计）**：后端 7 个模型域 / **66 张 ORM 表** / **32 个路由模块** / **190 条 OpenAPI 路径**；前端 **50 条路由**，`App.tsx` 已为全部路由映射实际页面，未使用 `Placeholder`；Alembic 链为 `f1bf1a87e3a6 → a7c3d9e1b204 → b8d4e2f9c315 → c4e8f1a2d670`。全量规范见 `docs/openapi-1.1.3.json` / `.yaml`。
+- **本轮代码级实测（2026-12-04，v1.1.3 复跑）**：独立 SQLite 库 `pytest` **56 passed（53.08s，1 个 Starlette/httpx 兼容 warning）**；`scripts/smoke_test.py` **12/12 PASS**；`scripts/verify_concurrency.py` **PASS**（峰值并发 3/3、6/6，依赖顺序正确）；`scripts/verify_execution_capabilities.py` **PASS**（Web 审计 4 项发现、PE 静态分析未执行、日志 128 条记录、持久化 1 项发现、网络面 32 个 LISTENING/23 个监听端口、合成凭据、分段 `AUTH_SCOPE_DENIED`、Nuclei 9 命中、C2 回环 8 请求/无外联、EDR 成功、行为模拟 4/4）；`scripts/probe_local.ps1` **14/14 PASS**；`python -m compileall` 通过。
+- **生产探针（本机）**：`scripts/verify_production.py --base-url http://127.0.0.1:18081` 返回 `PARTIAL`（**7 PASS / 0 FAIL / 7 BLOCKED**）：健康/版本/登录/推荐体系/可观测/模型网关通过，Redis/Qdrant/S3/Sandbox/Neo4j/GitHub 因未配置为 `BLOCKED`，不等于云端通过。
+- **前端生产构建（v1.1.3 复跑）**：`npm ci` 安装 164 packages；`tsc --noEmit && vite build` 通过，**3128 modules，21.86s**，产物 `dist/assets/index-DjvIQTh9.js` 1,436.43 kB / gzip 458.08 kB；存在单 chunk 超过 500 kB 的构建警告，尚未做代码分割。
 - **已验证的本地能力**：授权/版本校验、规划状态机与持久队列、并发上限、真实 HTTP 与 TCP 探针、Nuclei/ffuf/自定义 Python 脚本执行器、样本静态分析（不执行）、日志完整性哈希链、C2 回环模拟、EDR 原生遥测只读评估、证据 SHA-256、SQLite 在线备份/校验、HTML/Markdown/CSV/JSON/PDF 报告、知识检索与审核门禁、GitHub 仓库同步、Ollama 网关（本轮 `/api/tags` 健康探测成功；未复跑模型下载/推理 E2E）。
+- **前后端契约对齐（本轮实测）**：前端 `apiGet/apiPost/apiPatch/apiPut/apiDelete` 共 **137 个调用点 / 104 条唯一路径**，与 190 条 OpenAPI 路径模板匹配后 **0 条 404 风险**；后端有接口但无页面入口的仅 8 处能力（资产编辑 PATCH、授权手动校验、资产画像单点/导出、资产分组、模型调用统计、Ollama 探测/任务、规划版本与事件流），属能力冗余。详见 `docs/项目现状与差距总表.md` §3.4。
+- **表读写覆盖（本轮实测）**：66 张表按 ORM 类名统计，**61 张有业务读写，5 张仅定义无引用**（`agent_configs`、`authorization_scopes`、`api_credentials`、`asset_fingerprints`、`agent_feedback`），配置实际走 `runtime_config`/`AuthorizationRecord.scopes`/`system/secrets`/`AssetProfile`/`AgentExperience`。详见 §3.5，清理需一次 Alembic `drop_table`。
 - **生产化二期（已实现、待目标环境验证）**：10 个多源情报连接器模板、20 个外部工具连接器模板、RAG 200 条合成基线与质量门禁、四种 AI 多模型分析、平台可观测与四级告警、供应链治理、Qdrant/Redis/MinIO 生产配置、备份恢复脚本、Dependabot/Semgrep/CodeQL/Syft/Grype CI。
 - **未执行/未联调**：Docker/Compose 启动、PostgreSQL/RLS 实际策略、Qdrant/MinIO/Redis/Neo4j 真实联调、外部 Wazuh/Defender/Splunk/Zeek/Suricata/Velociraptor 连接、移动沙箱外部编排、PG 在线恢复、TLS 证书、跨实例限速/领导锁、性能与灾备；这些不能称为生产验收。
 - **推荐安全技术体系**：商业 EDR/终端取证推荐 Wazuh、Velociraptor；PCAP/网络检测推荐 Wireshark、Zeek、Suricata；SIEM 推荐 Wazuh；授权攻击行为验证推荐 CALDERA、Atomic Red Team；规则与情报推荐 Sigma、ATT&CK。Wazuh/Velociraptor/Zeek/Suricata 走统一连接器，Wireshark 走外部程序；平台不替代产品自身，也不自建完整 Android 动态执行，外部移动沙箱只做隔离编排与证据回流。
 - **未完成/边界**：武器化利用、恶意 APK 生成、免杀/规避检测、隐蔽通道、后门持久化、真实凭据窃取、真实横向入侵仍属 `policy-3.0` 的 `PROHIBITED`，不作为待办功能；推荐技术体系只用于防御、取证和授权验证。
-- 完整差距与补齐路径见 **`docs/当前进度审计与版本说明.md`**，生产化说明见 **`docs/生产化补齐说明-2026-12-04.md`** 与 **`docs/生产化二期-完整能力落地.md`**。
+- 完整差距、脚本状态与逐项补齐路径见 **`docs/项目现状与差距总表.md`**；历史审计见 **`docs/当前进度审计与版本说明.md`**；生产化说明见 **`docs/生产化补齐说明-2026-12-04.md`** 与 **`docs/生产化二期-完整能力落地.md`**。

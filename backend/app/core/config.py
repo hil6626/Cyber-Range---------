@@ -17,7 +17,7 @@ class Settings(BaseSettings):
 
     app_env: str = Field(default="development", description="development / staging / production")
     app_name: str = "Security AI Management Platform"
-    app_version: str = "1.1.2"
+    app_version: str = "1.1.3"
     api_version: str = "v1"
     timezone: str = "UTC"
     data_residence_region: str = Field(default="local", description="数据驻留区域标识，生产按合规评估填写")

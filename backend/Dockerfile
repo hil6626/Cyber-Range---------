@@ -12,13 +12,13 @@ RUN mkdir -p /out
 
 RUN git clone --depth 1 --branch "v${NUCLEI_VERSION}" https://github.com/projectdiscovery/nuclei.git /src/nuclei \
     && cd /src/nuclei \
-    && go get golang.org/x/net@v0.60.0 golang.org/x/text@v0.41.0 google.golang.org/grpc@v1.83.2 \
+    && go get golang.org/x/net@v0.60.0 golang.org/x/text@v0.42.0 google.golang.org/grpc@v1.83.2 \
     && go mod tidy \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/nuclei ./cmd/nuclei/main.go
 
 RUN git clone --depth 1 --branch "v${FFUF_VERSION}" https://github.com/ffuf/ffuf.git /src/ffuf \
     && cd /src/ffuf \
-    && go get golang.org/x/net@v0.60.0 golang.org/x/text@v0.41.0 \
+    && go get golang.org/x/net@v0.60.0 golang.org/x/text@v0.42.0 \
     && go mod tidy \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ffuf .
 

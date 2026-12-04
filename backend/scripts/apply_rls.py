@@ -55,7 +55,8 @@ def main() -> None:
             f"ALTER DEFAULT PRIVILEGES IN SCHEMA public "
             f"GRANT USAGE, SELECT ON SEQUENCES TO {APP_USER}"))
         # 3. 启用 RLS（FORCE 对表 owner 也生效；应用角色本来就不是 owner）
-        sql = RLS_SQL_PATH.read_text(encoding="utf-8")
+        # Escape PostgreSQL format() placeholders for psycopg's pyformat parser.
+        sql = RLS_SQL_PATH.read_text(encoding="utf-8").replace("%", "%%")
         conn.exec_driver_sql(sql)
     print(f"RLS_APPLIED app_user={APP_USER} sql={RLS_SQL_PATH}")
 

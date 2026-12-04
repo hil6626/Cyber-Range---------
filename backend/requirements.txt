@@ -18,7 +18,7 @@ pydantic-settings>=2.7,<3.0
 # 认证与密码哈希（Argon2id）
 PyJWT>=2.10,<3.0
 cryptography>=42,<53
-argon2-cffi>=23.1,<25.0
+argon2-cffi>=25.1.0,<26.0
 
 # 缓存/队列（生产 Redis；本地未配置时降级）
 redis>=5.2,<6.0

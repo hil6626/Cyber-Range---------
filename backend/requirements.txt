@@ -14,7 +14,7 @@ aiosqlite>=0.20,<1.0               # 仅本地开发/演示用 SQLite，生产�
 
 # 数据验证与配置
 pydantic>=2.10,<3.0
-pydantic-settings>=2.7,<3.0
+pydantic-settings>=2.16.3,<3.0
 defusedxml>=0.7.1,<1.0
 
 # 认证与密码哈希（Argon2id）

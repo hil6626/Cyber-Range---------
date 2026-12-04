@@ -1,0 +1,159 @@
+name: ci
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    env:
+      APP_ENV: test
+      DATABASE_URL: sqlite+aiosqlite:///./ci_platform.db
+      OLLAMA_AUTO_START: "false"
+      EXECUTION_WORKER_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt
+      - name: Compile
+        run: python -m compileall -q backend/app backend/scripts
+      - name: Tests
+        working-directory: backend
+        run: pytest -q
+      - name: Dependency audit
+        run: pip install pip-audit && pip-audit -r backend/requirements.txt
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Production dependency audit
+        run: npm audit --omit=dev --audit-level=high
+
+  secrets-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  compose-config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate compose
+        working-directory: deployment
+        env:
+          POSTGRES_ADMIN_PASSWORD: ci-admin-password
+          APP_DB_PASSWORD: ci-app-password
+          DATABASE_ADMIN_URL: postgresql+psycopg://pg_admin:ci-admin-password@postgres:5432/security_platform
+          APP_DATABASE_URL: postgresql+psycopg://app_user:ci-app-password@postgres:5432/security_platform
+          NEO4J_PASSWORD: ci-neo4j-password
+          S3_ACCESS_KEY: ci-access
+          S3_SECRET_KEY: ci-secret
+          QDRANT_API_KEY: ci-qdrant-key
+          REDIS_PASSWORD: ci-redis-password
+          JWT_SECRET_KEY: ci-jwt-key
+          CREDENTIAL_ENCRYPTION_KEY: ci-vault-key
+          GRAFANA_PASSWORD: ci-grafana
+        run: docker compose -f docker-compose.yml config >/dev/null
+
+  container-scan:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - context: backend
+            tag: security-platform-backend:ci
+          - context: frontend
+            tag: security-platform-frontend:ci
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t "${{ matrix.tag }}" "${{ matrix.context }}"
+      - name: Trivy image scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: "${{ matrix.tag }}"
+          format: table
+          exit-code: "1"
+          severity: "HIGH,CRITICAL"
+          ignore-unfixed: true
+
+  semgrep:
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep:1.94.0
+    steps:
+      - uses: actions/checkout@v4
+      - name: Semgrep SAST
+        run: semgrep scan --config p/security-audit --config p/secrets --error --sarif --output semgrep.sarif backend frontend/src
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: semgrep-sarif
+          path: semgrep.sarif
+
+  codeql:
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+      actions: read
+      contents: read
+    strategy:
+      matrix:
+        language: [python, javascript-typescript]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+          queries: security-extended
+      - uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:${{ matrix.language }}"
+
+  sbom-and-vuln:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate SBOM (Syft)
+        uses: anchore/sbom-action@v0.17.2
+        with:
+          path: .
+          format: spdx-json
+          output-file: sbom.spdx.json
+      - name: Grype SBOM scan
+        uses: anchore/scan-action@v4
+        with:
+          sbom: sbom.spdx.json
+          fail-build: true
+          severity-cutoff: high
+          only-fixed: true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sbom
+          path: sbom.spdx.json

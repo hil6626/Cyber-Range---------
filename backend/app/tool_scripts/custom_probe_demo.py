@@ -28,13 +28,14 @@ def main() -> int:
         path = "/" + path
 
     url = f"{scheme}://{host}:{port}{path}"
-    request = urllib.request.Request(url, method="HEAD", headers={
+    method = str(params.get("method", "GET")).upper()
+    request = urllib.request.Request(url, method=method, headers={
         "User-Agent": "SecurityPlatform-CustomScript/1.0",
     })
     try:
         with urllib.request.urlopen(request, timeout=5) as response:
             result = {
-                "summary": f"HTTP HEAD {response.status}",
+                "summary": f"HTTP {method} {response.status}",
                 "url": url,
                 "status": response.status,
                 "server": response.headers.get("Server", ""),

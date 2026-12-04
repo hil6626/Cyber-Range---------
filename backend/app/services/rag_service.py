@@ -21,6 +21,7 @@ from app.models.ai import (
     KnowledgeEntity,
     SourceCodeChunk,
 )
+from app.models.extended import KnowledgeItem, KnowledgeSource
 from app.models.red import Asset, AssetDependency, AssetService
 from app.services import embedding_service, vector_store
 
@@ -51,7 +52,18 @@ async def retrieve(
         )
     )
     docs = {d.id: d for d in docs_result.scalars().all()}
-    if not docs:
+    items_result = await db.execute(
+        select(KnowledgeItem).where(
+            KnowledgeItem.organization_id == organization_id,
+            KnowledgeItem.review_status == "approved",
+        )
+    )
+    items = {i.id: i for i in items_result.scalars().all()}
+    source_rows = (await db.execute(
+        select(KnowledgeSource).where(KnowledgeSource.organization_id == organization_id)
+    )).scalars().all()
+    source_keys = {s.id: s.source_key for s in source_rows}
+    if not docs and not items:
         return {"references": [], "embedding_provider": None, "degraded": False,
                 "stats": {"structured": 0, "vector": 0, "history": 0}, "threshold": settings.manual_review_confidence}
 
@@ -92,6 +104,26 @@ async def retrieve(
                         "chunk_id": entity.chunk_id,
                     }
 
+        # 多源情报条目：按 CVE / CWE / 软件名 / 标题做结构化命中
+        item_conditions = []
+        for token in (tokens + dependency_names):
+            item_conditions.extend([
+                KnowledgeItem.external_id.ilike(f"%{token}%"),
+                KnowledgeItem.title.ilike(f"%{token}%"),
+                KnowledgeItem.summary.ilike(f"%{token}%"),
+            ])
+        if item_conditions:
+            matched_items = (await db.execute(
+                select(KnowledgeItem).where(
+                    KnowledgeItem.id.in_(list(items.keys())),
+                    or_(*item_conditions),
+                )
+            )).scalars().all()
+            for item in matched_items:
+                exact = any(item.external_id.lower() == t.lower() for t in (tokens + dependency_names))
+                structured[item.id] = {"score": 0.9 if exact else 0.65,
+                                       "matched_by": f"intel:{item.item_type}"}
+
     # ---------- 2. 向量召回 ----------
     vector_hits: List[dict] = []
     provider = None
@@ -102,11 +134,12 @@ async def retrieve(
                                          filters={"organization_id": organization_id})
         for hit in hits:
             payload = hit.get("payload", {})
-            if payload.get("document_id") not in docs:
+            target_id = payload.get("document_id") or payload.get("item_id")
+            if target_id not in docs and target_id not in items:
                 continue
             if hit["score"] < similarity_threshold:
                 continue
-            vector_hits.append({"document_id": payload["document_id"],
+            vector_hits.append({"document_id": target_id,
                                 "chunk_id": payload.get("chunk_id"),
                                 "score": max(0.0, min(1.0, float(hit["score"]))),
                                 "snippet": payload.get("text", "")[:1200],
@@ -130,26 +163,56 @@ async def retrieve(
 
     references: List[dict] = []
     for doc_id, entry in merged.items():
-        doc = docs[doc_id]
-        weight = weights["github_src"]
-        base = 0.6 * entry["structured_score"] + 0.4 * entry["vector_score"]
-        confidence = round(min(0.99, base * (0.5 + weight)), 3)  # 权重参与、保持 0~1
-        if not entry["snippet"]:
-            chunk = (await db.execute(
-                select(SourceCodeChunk).where(SourceCodeChunk.document_id == doc_id).limit(1)
-            )).scalar_one_or_none()
-            entry["snippet"] = (chunk.snippet[:1200] if chunk else "")
-            entry["chunk_id"] = chunk.id if chunk else None
+        if doc_id in docs:
+            doc = docs[doc_id]
+            weight = max(0.0, float(weights.get("github_src", 0.5)))
+            # 置信度 = 结构化命中 + 向量相似 + 来源权重；权重项上限 0.1，避免低权重直接压死
+            base = (0.55 * entry["structured_score"] + 0.35 * entry["vector_score"]
+                    + 0.10 * min(1.0, weight / 0.5))
+            confidence = round(min(0.99, base), 3)
+            if not entry["snippet"]:
+                chunk = (await db.execute(
+                    select(SourceCodeChunk).where(SourceCodeChunk.document_id == doc_id).limit(1)
+                )).scalar_one_or_none()
+                entry["snippet"] = (chunk.snippet[:1200] if chunk else "")
+                entry["chunk_id"] = chunk.id if chunk else None
+            references.append({
+                "knowledge_id": doc_id,
+                "document_id": doc_id,
+                "source_type": "github_src",
+                "file_path": doc.file_path,
+                "confidence": confidence,
+                "matched_by": entry["matched_by"],
+                "chunk_id": entry["chunk_id"],
+                "snippet": entry["snippet"],
+                "review_status": doc.review_status,
+                "advisory_only": confidence < settings.manual_review_confidence,
+            })
+            continue
+        item = items.get(doc_id)
+        if item is None:
+            continue
+        source_key = source_keys.get(item.source_id, "intel")
+        weight = max(0.0, float(weights.get(source_key, weights.get("cve", 0.3))))
+        base = (0.55 * entry["structured_score"] + 0.35 * entry["vector_score"]
+                + 0.10 * min(1.0, weight / 0.5))
+        confidence = round(min(0.99, base), 3)
         references.append({
-            "knowledge_id": doc_id,
-            "document_id": doc_id,
-            "source_type": "github_src",
-            "file_path": doc.file_path,
+            "knowledge_id": item.id,
+            "document_id": None,
+            "item_id": item.id,
+            "source_type": source_key,
+            "source_name": item.item_type,
+            "external_id": item.external_id,
+            "file_path": item.title,
+            "url": item.url,
+            "cve_ids": item.cve_ids,
+            "cwe_ids": item.cwe_ids,
             "confidence": confidence,
             "matched_by": entry["matched_by"],
-            "chunk_id": entry["chunk_id"],
-            "snippet": entry["snippet"],
-            "review_status": doc.review_status,
+            "snippet": entry["snippet"] or item.summary[:1200],
+            "review_status": item.review_status,
+            "published_at": item.published_at,
             "advisory_only": confidence < settings.manual_review_confidence,
         })
 

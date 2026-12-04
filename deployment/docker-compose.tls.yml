@@ -1,0 +1,11 @@
+# TLS 覆盖文件：仅在已准备证书时使用。
+#   docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d --build
+# 证书目录：deployment/certs/fullchain.pem、deployment/certs/privkey.pem
+services:
+  frontend:
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx-ssl.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./certs:/etc/nginx/certs:ro

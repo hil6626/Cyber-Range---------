@@ -18,6 +18,11 @@ volumes:
   qdrant_data:
   neo4j_data:
   minio_data:
+  ollama_models:
+  prom_data:
+  grafana_data:
+  redis_data:
+  backup_data:
 
 services:
   # ---------- 数据服务区 ----------
@@ -25,14 +30,19 @@ services:
     image: postgres:17-alpine
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-security_platform}
-      POSTGRES_USER: ${POSTGRES_USER:-app_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 配置 PostgreSQL 密码}
+      # 管理/owner 账号只用于建库、迁移与 RLS 授予；应用连接必须使用 app_user
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:-pg_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?请在 .env 配置 PostgreSQL 管理密码}
+      APP_DB_USER: ${APP_DB_USER:-app_user}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?请在 .env 配置应用数据库密码}
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./postgres/00-init.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
+      - ./postgres/01-create-app-user.sh:/docker-entrypoint-initdb.d/01-create-app-user.sh:ro
     networks:
       - data-net
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-app_user} -d ${POSTGRES_DB:-security_platform}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_ADMIN_USER:-pg_admin} -d ${POSTGRES_DB:-security_platform}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -40,21 +50,35 @@ services:
 
   redis:
     image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec",
+              "--requirepass", "${REDIS_PASSWORD:?请在 .env 配置 Redis 密码}"]
+    volumes:
+      - redis_data:/data
     networks:
       - data-net
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli -a $$REDIS_PASSWORD ping | grep PONG"]
       interval: 10s
       timeout: 5s
       retries: 5
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
     restart: unless-stopped
 
   qdrant:
     image: qdrant/qdrant:v1.12.4
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:?请在 .env 配置 Qdrant API Key}
+      QDRANT__SERVICE__ENABLE_TLS: "false"
     volumes:
       - qdrant_data:/qdrant/storage
     networks:
       - data-net
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'cat < /dev/null > /dev/tcp/127.0.0.1/6333'"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
 
   neo4j:
@@ -79,7 +103,133 @@ services:
       - data-net
     restart: unless-stopped
 
+  minio-init:
+    image: minio/mc:RELEASE.2024-10-08T09-37-26Z
+    depends_on:
+      - minio
+    networks:
+      - data-net
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      S3_BUCKET: ${S3_BUCKET:-evidence}
+      S3_QUARANTINE_RETENTION_DAYS: ${S3_QUARANTINE_RETENTION_DAYS:-30}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        for i in 1 2 3 4 5 6 7 8 9 10; do
+          mc alias set local http://minio:9000 "$$S3_ACCESS_KEY" "$$S3_SECRET_KEY" && break
+          sleep 3
+        done
+        mc mb --ignore-existing "local/$$S3_BUCKET"
+        mc anonymous set none "local/$$S3_BUCKET"
+        mc version enable "local/$$S3_BUCKET" || true
+        mc ilm rule add --expire-days "$$S3_QUARANTINE_RETENTION_DAYS" "local/$$S3_BUCKET/quarantine/" || true
+        echo "minio bucket ready: $$S3_BUCKET"
+    restart: "no"
+
+  # ---------- 可选：本地模型（完全离线推理 / 本地 embedding；启用 --profile local-ai） ----------
+  ollama:
+    image: ollama/ollama:0.5.4
+    profiles: ["local-ai"]
+    volumes:
+      - ollama_models:/root/.ollama
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+    networks:
+      - data-net
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # ---------- 可选：监控（启用 --profile monitoring） ----------
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    profiles: ["monitoring"]
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alert-rules.yml:/etc/prometheus/alert-rules.yml:ro
+      - prom_data:/prometheus
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=15d"]
+    networks:
+      - app-net
+    ports:
+      - "127.0.0.1:9090:9090"
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    profiles: ["monitoring"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?请在 .env 配置 Grafana 密码}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana-datasource.yml:/etc/grafana/provisioning/datasources/prometheus.yml:ro
+    networks:
+      - app-net
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+  # ---------- 可选：定时备份（--profile backup） ----------
+  backup:
+    profiles: ["backup"]
+    build:
+      context: ./backup
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - data-net
+    environment:
+      DATABASE_ADMIN_URL: ${DATABASE_ADMIN_URL}
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_API_KEY: ${QDRANT_API_KEY}
+      QDRANT_COLLECTION: ${QDRANT_COLLECTION:-knowledge_chunks}
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      S3_BUCKET: ${S3_BUCKET:-evidence}
+      BACKUP_DIR: /backups
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-86400}
+      RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+    volumes:
+      - backup_data:/backups
+    restart: unless-stopped
+
   # ---------- 应用服务区 ----------
+  # 单次初始化：以 owner 执行 Alembic，随后启用 RLS 并把 DML 权限授予 app_user。
+  # 应用容器不再拥有 DDL 权限，也不能在启动时重复迁移。
+  backend-migrate:
+    build:
+      context: ../backend
+    command: ["/app/entrypoint.sh"]
+    networks:
+      - app-net
+      - data-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: production
+      MIGRATE_ONLY: "1"
+      # 必须显式注入完整 URL；Compose 不支持嵌套默认值，避免插值失败
+      DATABASE_URL: ${DATABASE_ADMIN_URL:?请在 .env 配置 DATABASE_ADMIN_URL（owner 连接串）}
+      DATABASE_ADMIN_URL: ${DATABASE_ADMIN_URL:?请在 .env 配置 DATABASE_ADMIN_URL（owner 连接串）}
+      APP_DB_USER: ${APP_DB_USER:-app_user}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+      RLS_SQL_PATH: /db/enable_rls.sql
+    volumes:
+      - ./postgres/enable_rls.sql:/db/enable_rls.sql:ro
+    restart: "no"
+
   backend:
     build:
       context: ../backend
@@ -89,13 +239,22 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      backend-migrate:
+        condition: service_completed_successfully
       redis:
-        condition: service_started
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
     environment:
       APP_ENV: production
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-app_user}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-security_platform}
-      REDIS_URL: redis://redis:6379/0
+      RUN_MIGRATIONS: "0"
+      # 应用账号：非超级用户、无 BYPASSRLS；必须显式注入完整 URL（密码做 URL 编码）
+      DATABASE_URL: ${APP_DATABASE_URL:?请在 .env 配置 APP_DATABASE_URL（app_user 连接串）}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
       QDRANT_URL: http://qdrant:6333
+      QDRANT_API_KEY: ${QDRANT_API_KEY}
       NEO4J_URI: bolt://neo4j:7687
       NEO4J_USER: ${NEO4J_USER:-neo4j}
       NEO4J_PASSWORD: ${NEO4J_PASSWORD}
@@ -103,7 +262,38 @@ services:
       S3_BUCKET: ${S3_BUCKET:-evidence}
       S3_ACCESS_KEY: ${S3_ACCESS_KEY}
       S3_SECRET_KEY: ${S3_SECRET_KEY}
+      S3_QUARANTINE_RETENTION_DAYS: ${S3_QUARANTINE_RETENTION_DAYS:-30}
+      S3_EVIDENCE_RETENTION_DAYS: ${S3_EVIDENCE_RETENTION_DAYS:-365}
+      BACKUP_RESTORE_DATABASE_URL: ${BACKUP_RESTORE_DATABASE_URL:-}
+      SANDBOX_ORCHESTRATOR_URL: ${SANDBOX_ORCHESTRATOR_URL:-}
+      CONNECTOR_BLOCKED_CIDRS: ${CONNECTOR_BLOCKED_CIDRS:-169.254.0.0/16,127.0.0.0/8,::1/128,fe80::/10,fd00:ec2::254/128}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-10}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-20}
+      DB_POOL_TIMEOUT: ${DB_POOL_TIMEOUT:-30}
+      DB_POOL_RECYCLE_SECONDS: ${DB_POOL_RECYCLE_SECONDS:-1800}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      OLLAMA_CHAT_MODEL: ${OLLAMA_CHAT_MODEL:-qwen2.5:3b}
+      OLLAMA_EMBEDDING_MODEL: ${OLLAMA_EMBEDDING_MODEL:-}
+      OLLAMA_AUTO_START: ${OLLAMA_AUTO_START:-false}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-auto}
+      ALLOW_EXTERNAL_EMBEDDING_EGRESS: ${ALLOW_EXTERNAL_EMBEDDING_EGRESS:-false}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?生产环境必须通过密钥管理注入 JWT 密钥}
+      CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:?生产环境必须注入凭据保险箱主密钥}
+      BOOTSTRAP_ADMIN_USERNAME: ${BOOTSTRAP_ADMIN_USERNAME:-admin}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+      DATA_RESIDENCE_REGION: ${DATA_RESIDENCE_REGION:-local}
+      JURISDICTION_CODE: ${JURISDICTION_CODE:-generic}
+      ALLOW_EXTERNAL_SOURCE_CODE_EGRESS: ${ALLOW_EXTERNAL_SOURCE_CODE_EGRESS:-false}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      NVD_API_KEY: ${NVD_API_KEY:-}
+      OSV_LOOKUP_ENABLED: ${OSV_LOOKUP_ENABLED:-false}
+      OSV_API_URL: ${OSV_API_URL:-https://api.osv.dev/v1}
+      ENSEMBLE_MIN_AGREEMENT: ${ENSEMBLE_MIN_AGREEMENT:-0.66}
+      EXECUTION_WORKER_ENABLED: ${EXECUTION_WORKER_ENABLED:-true}
+      MAX_ACTIVE_PLANS: ${MAX_ACTIVE_PLANS:-3}
+      PLAN_QUEUE_LEASE_SECONDS: ${PLAN_QUEUE_LEASE_SECONDS:-180}
+      PLAN_QUEUE_HEARTBEAT_SECONDS: ${PLAN_QUEUE_HEARTBEAT_SECONDS:-30}
+      UVICORN_WORKERS: ${UVICORN_WORKERS:-2}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost}
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health/live"]

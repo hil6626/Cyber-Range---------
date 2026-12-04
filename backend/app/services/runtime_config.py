@@ -19,9 +19,25 @@ DEFAULTS: Dict[str, Any] = {
     "auto_execute_confidence": settings.auto_execute_confidence,
     "manual_review_confidence": settings.manual_review_confidence,
     "max_global_concurrency": settings.max_global_concurrency,
+    "max_active_plans": settings.max_active_plans,
     "max_target_concurrency": settings.max_target_concurrency,
     "max_target_rps": settings.max_target_rps,
     "knowledge_weights": {"github_src": 0.5, "cve": 0.3, "history_case": 0.2},
+    # 任务用途 -> 模型配置 ID；仅影响分析类任务，未绑定则回落到默认 chat 模型
+    "task_model_bindings": {},
+    # 多模型协同：任务用途 -> 模型 ID 列表；至少 2 个才进行投票
+    "ensemble_bindings": {},
+    "ensemble_enabled": False,
+    "ensemble_min_agreement": settings.ensemble_min_agreement,
+    # 当前生效的国家/地区规则 profile（conservative defaults，需部署方复核）
+    "jurisdiction_code": settings.jurisdiction_code,
+    "external_model_egress_enabled": False,
+    "source_code_egress_enabled": False,
+    "ollama_default_model": settings.ollama_chat_model,
+    "github_auto_sync_enabled": False,
+    "github_sync_interval_hours": 24,
+    # 审计保留天数；0 表示不自动清理（默认不自动删除）
+    "audit_retention_days": 0,
 }
 
 SECRET_WORDS = ("key", "secret", "token", "password", "credential")

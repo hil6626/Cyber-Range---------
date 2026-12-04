@@ -1,0 +1,137 @@
+name: stage-a-production-validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  stage-a-postgres-rls:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: pg_admin
+          POSTGRES_PASSWORD: stagea-admin-pw
+          POSTGRES_DB: security_platform
+        options: >-
+          --health-cmd "pg_isready -U pg_admin -d security_platform"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install backend dependencies
+        run: pip install -r backend/requirements.txt
+
+      - name: Install psql client
+        run: |
+          sudo apt-get update -y && sudo apt-get install -y postgresql-client-17
+
+      - name: Create app_user and restore database
+        run: |
+          PG="PGPASSWORD=stagea-admin-pw psql -U pg_admin -h 127.0.0.1 -d security_platform"
+          $PG -c "CREATE ROLE app_user LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD 'stagea-app-pw';" || true
+          $PG -c "CREATE DATABASE security_platform_restore OWNER pg_admin;" || true
+          $PG -c "GRANT ALL PRIVILEGES ON DATABASE security_platform_restore TO pg_admin;"
+
+      - name: Run Alembic migration (upgrade head)
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+psycopg://pg_admin:stagea-admin-pw@127.0.0.1:5432/security_platform
+        run: alembic upgrade head
+
+      - name: Apply RLS and grants (apply_rls.py)
+        working-directory: backend
+        env:
+          DATABASE_ADMIN_URL: postgresql+psycopg://pg_admin:stagea-admin-pw@127.0.0.1:5432/security_platform
+          APP_DB_USER: app_user
+          APP_PASSWORD: stagea-app-pw
+          RLS_SQL_PATH: /tmp/enable_rls.sql
+        run: |
+          cp deployment/postgres/enable_rls.sql /tmp/enable_rls.sql
+          python scripts/apply_rls.py
+
+      - name: Verify RLS cross-tenant isolation (verify_rls.py)
+        working-directory: backend
+        env:
+          DATABASE_ADMIN_URL: postgresql+psycopg://pg_admin:stagea-admin-pw@127.0.0.1:5432/security_platform
+          APP_DATABASE_URL: postgresql+psycopg://app_user:stagea-app-pw@127.0.0.1:5432/security_platform
+        run: python scripts/verify_rls.py --json
+
+      - name: Verify backup/restore drill (verify-restore.sh)
+        working-directory: deployment/backup
+        env:
+          DATABASE_ADMIN_URL: postgresql+psycopg://pg_admin:stagea-admin-pw@127.0.0.1:5432/security_platform
+          APP_DATABASE_URL: postgresql+psycopg://app_user:stagea-app-pw@127.0.0.1:5432/security_platform
+          RESTORE_DATABASE_URL: postgresql+psycopg://pg_admin:stagea-admin-pw@127.0.0.1:5432/security_platform_restore
+          BACKUP_DIR: /tmp/stagea-backup
+          CONFIRM_RESTORE_DRILL: YES
+        run: |
+          mkdir -p /tmp/stagea-backup
+          # 先用 pg_dump 生成一个备份产物
+          PGPASSWORD=stagea-admin-pw pg_dump --dbname="postgresql://pg_admin:stagea-admin-pw@127.0.0.1:5432/security_platform" --format=custom --no-owner --no-acl --file=/tmp/stagea-backup/postgres.dump
+          bash verify-restore.sh /tmp/stagea-backup
+
+      - name: Validate docker-compose.yml syntax
+        working-directory: deployment
+        env:
+          POSTGRES_ADMIN_USER: pg_admin
+          POSTGRES_ADMIN_PASSWORD: stagea-admin-pw
+          APP_DB_USER: app_user
+          APP_DB_PASSWORD: stagea-app-pw
+          APP_DATABASE_URL: postgresql+psycopg://app_user:stagea-app-pw@postgres:5432/security_platform
+          DATABASE_ADMIN_URL: postgresql+psycopg://pg_admin:stagea-admin-pw@postgres:5432/security_platform
+          REDIS_PASSWORD: stagea-redis-pw
+          QDRANT_API_KEY: stagea-qdrant-key
+          NEO4J_PASSWORD: stagea-neo4j-pw
+          S3_ACCESS_KEY: stagea-access
+          S3_SECRET_KEY: stagea-secret
+          S3_BUCKET: evidence
+          JWT_SECRET_KEY: stagea-jwt-key-32-bytes-minimum-length
+          CREDENTIAL_ENCRYPTION_KEY: stagea-vault-key-32-bytes-minimum
+          BOOTSTRAP_ADMIN_USERNAME: admin
+          BOOTSTRAP_ADMIN_PASSWORD: stagea-bootstrap-pw-12plus
+          CORS_ORIGINS: https://localhost
+          GRAFANA_PASSWORD: stagea-grafana
+          BACKUP_RESTORE_DATABASE_URL: postgresql+psycopg://pg_admin:stagea-admin-pw@postgres:5432/security_platform_restore
+        run: docker compose -f docker-compose.yml config -q
+
+      - name: Build backend image
+        working-directory: backend
+        run: docker build -t security-platform-backend:ci .
+
+      - name: Upload verification artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage-a-evidence
+          path: |
+            backend/*.db*
+            deployment/backup/*.txt
+          retention-days: 7
+
+  stage-a-summary:
+    needs: stage-a-postgres-rls
+    runs-on: ubuntu-latest
+    steps:
+      - name: Print stage A result
+        run: |
+          echo "STAGE_A_RESULT=${{ needs.stage-a-postgres-rls.result }}"
+          echo "如果全部通过，阶段 A（生产底座验收）已在云端验证完成。"

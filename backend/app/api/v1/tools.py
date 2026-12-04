@@ -43,6 +43,7 @@ class ToolUpdate(BaseModel):
 class ToolRunRequest(BaseModel):
     target: dict
     params: dict = {}
+    task_type: str = ""
 
 
 def _availability(tool: RegisteredTool) -> dict:
@@ -60,7 +61,7 @@ def _availability(tool: RegisteredTool) -> dict:
 
 
 def _dict(tool: RegisteredTool) -> dict:
-    return {"tool_key": tool.tool_key, "name": tool.name, "category": tool.category,
+    return {"id": tool.id, "tool_key": tool.tool_key, "name": tool.name, "category": tool.category,
             "description": tool.description, "kind": tool.kind, "entrypoint": tool.entrypoint,
             "enabled": tool.enabled, "config": tool.config,
             "availability": _availability(tool)}
@@ -73,7 +74,40 @@ async def list_tools(principal: dict = Depends(require_permission("red.assets.re
         select(RegisteredTool).where(RegisteredTool.organization_id == principal["organization_id"])
         .order_by(RegisteredTool.category, RegisteredTool.tool_key)
     )).scalars().all()
-    return ok([_dict(t) for t in rows])
+    return ok({"items": [_dict(t) for t in rows], "total": len(rows)})
+
+
+@router.get("/categories")
+async def tool_categories(principal: dict = Depends(require_permission("red.assets.read")),
+                          db: AsyncSession = Depends(get_db)):
+    rows = (await db.execute(
+        select(RegisteredTool).where(RegisteredTool.organization_id == principal["organization_id"])
+    )).scalars().all()
+    categories: dict = {}
+    for tool in rows:
+        categories.setdefault(tool.category, []).append(tool.tool_key)
+    return ok([{"category": k, "tool_keys": v, "count": len(v)} for k, v in categories.items()])
+
+
+@router.get("/contract")
+async def tool_contract(principal: dict = Depends(require_permission("red.assets.read"))):
+    return ok({
+        "input": {
+            "task_id": "uuid", "tool_key": "string",
+            "target": {"asset_id": "uuid", "host": "string", "port": "int", "protocol": "http|https"},
+            "params": {"template_ids": [], "payloads": [], "rate_limit": 10,
+                       "timeout": 30, "extra_args": "禁用"},
+            "knowledge_refs": [],
+            "output_require": {"return_raw": True, "structured": True, "capture_pcap": False},
+        },
+        "output": {
+            "task_id": "uuid", "status": "success|failed|timeout",
+            "raw_output": "string", "structured_result": {},
+            "evidence_files": [{"type": "json", "path": "evidence_id"}],
+            "summary": "string", "error_code": "string",
+        },
+        "boundary": "执行前强制校验授权白名单、运行时熔断、策略与速率；不提供利用/横向能力。",
+    })
 
 
 @router.post("", status_code=201)
@@ -114,7 +148,8 @@ async def update_tool(tool_key: str, payload: ToolUpdate,
 async def run_tool(tool_key: str, payload: ToolRunRequest,
                    principal: dict = Depends(require_permission("red.tools.execute")),
                    db: AsyncSession = Depends(get_db)):
-    result = await tool_executor.execute(db, principal, tool_key, payload.target, payload.params)
+    result = await tool_executor.execute(db, principal, tool_key, payload.target,
+                                         payload.params, task_type=payload.task_type or None)
     return ok(result, message=f"执行状态：{result['status']}")
 
 

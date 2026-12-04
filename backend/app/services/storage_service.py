@@ -9,6 +9,8 @@ from __future__ import annotations
 import os
 import re
 import uuid
+import hashlib
+import mimetypes
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, Tuple
@@ -20,6 +22,24 @@ from app.core.exceptions import AppError
 class StorageUnavailable(AppError):
     def __init__(self, message: str):
         super().__init__("STORAGE_UNAVAILABLE", message, 503)
+
+
+class StorageValidationError(AppError):
+    def __init__(self, message: str):
+        super().__init__("STORAGE_VALIDATION_FAILED", message, 400)
+
+
+# 普通知识/证据类上传白名单；样本与恶意文件走 quarantine 独立目录，绝不与知识文档共用下载权限。
+ALLOWED_EXTENSIONS = {
+    ".txt", ".md", ".json", ".jsonl", ".csv", ".yaml", ".yml", ".xml", ".html", ".pdf",
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".zip", ".tar", ".gz",
+    ".docx", ".xlsx", ".pptx",
+}
+QUARANTINE_EXTENSIONS = {
+    ".exe", ".dll", ".sys", ".scr", ".com", ".bat", ".cmd", ".ps1", ".js", ".vbs",
+    ".apk", ".dex", ".jar", ".elf", ".bin", ".so", ".dylib", ".msi", ".hta",
+}
+MAX_OBJECT_BYTES = 256 * 1024 * 1024
 
 
 def _safe_name(name: str) -> str:
@@ -38,8 +58,104 @@ def _local_path(ref: str) -> Path:
 
 def init_storage() -> None:
     for path in (settings.storage_path, settings.evidence_path, settings.report_path,
-                 settings.backup_path, settings.vector_path):
+                 settings.backup_path, settings.vector_path,
+                 settings.storage_path / "quarantine", settings.storage_path / "knowledge"):
         path.mkdir(parents=True, exist_ok=True)
+
+
+def _validate_upload(name: str, content: bytes, max_bytes: Optional[int],
+                     quarantine: bool) -> Tuple[str, str]:
+    if not content:
+        raise StorageValidationError("上传内容为空")
+    limit = min(int(max_bytes or settings.max_upload_bytes), MAX_OBJECT_BYTES)
+    if len(content) > limit:
+        raise StorageValidationError(f"上传内容超过上限 {limit} 字节")
+    safe = _safe_name(name)
+    suffix = Path(safe).suffix.lower()
+    if quarantine:
+        if suffix and suffix not in QUARANTINE_EXTENSIONS:
+            raise StorageValidationError("隔离样本类型不在允许清单内，请确认文件类型")
+        mime = "application/octet-stream"
+    else:
+        if suffix and suffix not in ALLOWED_EXTENSIONS:
+            raise StorageValidationError(f"文件类型 {suffix or 'unknown'} 不允许进入普通存储")
+        mime = mimetypes.guess_type(safe)[0] or "application/octet-stream"
+    return safe, mime
+
+
+def put_secure(category: str, name: str, content: bytes, *, max_bytes: Optional[int] = None,
+               quarantine: bool = False) -> dict:
+    """带类型/大小校验、SHA-256 与隔离区策略的上传入口。"""
+    safe, mime = _validate_upload(name, content, max_bytes, quarantine)
+    ref, size = put_bytes("quarantine" if quarantine else category, safe, content)
+    return {"storage_ref": ref, "size_bytes": size,
+            "sha256": hashlib.sha256(content).hexdigest(), "mime_type": mime,
+            "quarantined": quarantine, "original_name": safe}
+
+
+def init_bucket() -> dict:
+    """初始化私有对象桶、版本控制与生命周期；未配置 S3 时明确返回 local。"""
+    if not (settings.s3_endpoint and settings.s3_bucket):
+        return {"backend": "local", "bucket": None, "configured": False}
+    client = _s3_client()
+    bucket = settings.s3_bucket
+    try:
+        client.head_bucket(Bucket=bucket)
+    except Exception:  # noqa: BLE001
+        client.create_bucket(Bucket=bucket)
+    try:
+        client.put_public_access_block(
+            Bucket=bucket,
+            PublicAccessBlockConfiguration={"BlockPublicAcls": True, "IgnorePublicAcls": True,
+                                            "BlockPublicPolicy": True, "RestrictPublicBuckets": True},
+        )
+        client.put_bucket_versioning(Bucket=bucket, VersioningConfiguration={"Status": "Enabled"})
+        client.put_bucket_lifecycle_configuration(
+            Bucket=bucket,
+            LifecycleConfiguration={"Rules": [
+                {"ID": "expire-quarantine", "Status": "Enabled",
+                 "Filter": {"Prefix": "quarantine/"},
+                 "Expiration": {"Days": int((settings.s3_quarantine_retention_days or 30))}},
+                {"ID": "expire-evidence", "Status": "Enabled",
+                 "Filter": {"Prefix": "evidence/"},
+                 "Expiration": {"Days": int((settings.s3_evidence_retention_days or 365))}},
+                {"ID": "expire-reports", "Status": "Enabled",
+                 "Filter": {"Prefix": "reports/"},
+                 "Expiration": {"Days": int((settings.s3_evidence_retention_days or 365))}},
+                {"ID": "abort-incomplete", "Status": "Enabled",
+                 "Filter": {"Prefix": ""},
+                 "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 7}},
+            ]},
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise StorageUnavailable(f"S3 桶安全策略配置失败: {exc.__class__.__name__}") from exc
+    return {"backend": "s3", "bucket": bucket, "configured": True,
+            "private": True, "versioning": True}
+
+
+def s3_health() -> dict:
+    """真实 S3/MinIO 只读健康检查：head_bucket；未配置或缺少 boto3 时明确返回不可用。"""
+    if not (settings.s3_endpoint and settings.s3_bucket):
+        return {"configured": False, "healthy": False, "detail": "未配置 S3_ENDPOINT/S3_BUCKET"}
+    try:
+        client = _s3_client()
+        client.head_bucket(Bucket=settings.s3_bucket)
+        return {"configured": True, "healthy": True, "detail": "head_bucket 成功",
+                "bucket": settings.s3_bucket}
+    except Exception as exc:  # noqa: BLE001
+        return {"configured": True, "healthy": False,
+                "detail": f"{exc.__class__.__name__}: {str(exc)[:160]}",
+                "bucket": settings.s3_bucket}
+
+
+def presign(ref: str, expires_seconds: int = 600) -> Optional[str]:
+    """生成短期下载链接；本地存储不暴露文件路径，返回 None 由上层走鉴权下载接口。"""
+    if not ref.startswith("s3://"):
+        return None
+    bucket, key = ref.replace("s3://", "", 1).split("/", 1)
+    client = _s3_client()
+    return client.generate_presigned_url("get_object", Params={"Bucket": bucket, "Key": key},
+                                         ExpiresIn=min(max(int(expires_seconds), 60), 3600))
 
 
 def put_bytes(category: str, name: str, content: bytes) -> Tuple[str, int]:

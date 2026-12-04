@@ -65,8 +65,26 @@ async def _qdrant_ready() -> bool:
         return False
 
 
+async def collection_dim() -> Optional[int]:
+    if not settings.qdrant_url:
+        return None
+    base = settings.qdrant_url.rstrip("/")
+    headers = {"api-key": settings.qdrant_api_key} if settings.qdrant_api_key else {}
+    try:
+        async with httpx.AsyncClient(timeout=5, headers=headers) as client:
+            info = await client.get(f"{base}/collections/{settings.qdrant_collection}")
+            if info.status_code != 200:
+                return None
+            config = (info.json().get("result") or {}).get("config") or {}
+            vectors = (config.get("params") or {}).get("vectors") or {}
+            size = vectors.get("size") if isinstance(vectors, dict) else None
+            return int(size) if size else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 async def ensure_collection(dim: int) -> bool:
-    """确保 Qdrant collection 存在；返回是否使用 Qdrant。"""
+    """确保 Qdrant collection 存在且维度一致；维度不一致时显式失败，禁止混用向量。"""
     if not settings.qdrant_url:
         return False
     base = settings.qdrant_url.rstrip("/")
@@ -75,14 +93,41 @@ async def ensure_collection(dim: int) -> bool:
         async with httpx.AsyncClient(timeout=10, headers=headers) as client:
             info = await client.get(f"{base}/collections/{settings.qdrant_collection}")
             if info.status_code == 200:
+                actual = await collection_dim()
+                if actual and actual != dim:
+                    raise VectorStoreUnavailable(
+                        f"Qdrant collection 维度 {actual} 与当前 embedding 维度 {dim} 不一致；"
+                        "必须执行重建脚本后再检索")
                 return True
             resp = await client.put(
                 f"{base}/collections/{settings.qdrant_collection}",
                 json={"vectors": {"size": dim, "distance": "Cosine"}},
             )
             return resp.status_code in (200, 201)
+    except VectorStoreUnavailable:
+        raise
     except Exception:  # noqa: BLE001
         return False
+
+
+async def recreate_collection(dim: int) -> bool:
+    """显式重建 collection；仅由离线重建脚本/管理员操作调用。"""
+    if not settings.qdrant_url:
+        return False
+    base = settings.qdrant_url.rstrip("/")
+    headers = {"api-key": settings.qdrant_api_key} if settings.qdrant_api_key else {}
+    async with httpx.AsyncClient(timeout=30, headers=headers) as client:
+        await client.delete(f"{base}/collections/{settings.qdrant_collection}")
+        resp = await client.put(
+            f"{base}/collections/{settings.qdrant_collection}",
+            json={"vectors": {"size": dim, "distance": "Cosine"}},
+        )
+        return resp.status_code in (200, 201)
+
+
+def clear_local(org_id: str) -> None:
+    with _lock:
+        _save_local(org_id, [])
 
 
 async def upsert(org_id: str, points: List[dict], dim: int) -> str:

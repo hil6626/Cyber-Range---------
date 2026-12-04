@@ -1,0 +1,29 @@
+groups:
+  - name: cyber-range-platform
+    rules:
+      - alert: BackendDown
+        expr: up{job="security-platform-backend"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "平台后端不可达"
+          description: "Prometheus 连续 2 分钟无法抓取 backend:8000/metrics"
+
+      - alert: BackendRestarted
+        expr: app_uptime_seconds < 120
+        for: 1m
+        labels:
+          severity: high
+        annotations:
+          summary: "平台后端近期重启"
+          description: "app_uptime_seconds 小于 120 秒，检查崩溃循环与迁移/启动日志"
+
+      - alert: Http5xxBurst
+        expr: increase(http_requests_total{status=~"5.."}[5m]) > 20
+        for: 5m
+        labels:
+          severity: high
+        annotations:
+          summary: "5xx 错误激增"
+          description: "5 分钟内 5xx 超过 20 次，检查数据库/连接器/模型网关"

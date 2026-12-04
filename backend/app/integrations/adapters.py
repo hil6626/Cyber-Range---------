@@ -37,9 +37,11 @@ def object_storage_status() -> IntegrationStatus:
 
 
 def model_gateway_status() -> IntegrationStatus:
-    if not settings.model_gateway_base_url:
-        return IntegrationStatus("model_gateway", False, False, "未配置模型网关地址，模型调用不可用")
-    return IntegrationStatus("model_gateway", True, False, "已配置，连通性待验证")
+    if settings.model_gateway_base_url:
+        return IntegrationStatus("model_gateway", True, False, "已配置，连通性待验证")
+    if settings.ollama_base_url:
+        return IntegrationStatus("model_gateway", True, False, "使用本机 Ollama 本地模型；连通性由模型中心探针验证")
+    return IntegrationStatus("model_gateway", False, False, "未配置模型网关地址，模型调用不可用")
 
 
 def github_status() -> IntegrationStatus:

@@ -40,7 +40,12 @@ def _local_hash_embed(texts: List[str], dim: int) -> List[List[float]]:
 
 async def embed_texts(texts: List[str]) -> Tuple[List[List[float]], str, bool]:
     provider = settings.embedding_provider.lower()
-    if provider in ("auto", "openai") and settings.model_gateway_base_url and settings.model_gateway_api_key:
+    if provider == "openai" and not settings.allow_external_embedding_egress:
+        raise service_unavailable("MODEL_UNAVAILABLE",
+                                  "外部 embedding 未开启 allow_external_embedding_egress；"
+                                  "请改用 Ollama 本地 embedding 或显式开启")
+    if provider in ("auto", "openai") and settings.model_gateway_base_url and settings.model_gateway_api_key \
+            and settings.allow_external_embedding_egress:
         base = settings.model_gateway_base_url.rstrip("/")
         if not base.endswith("/v1"):
             base += "/v1"
@@ -58,18 +63,19 @@ async def embed_texts(texts: List[str]) -> Tuple[List[List[float]], str, bool]:
             if provider == "openai":
                 raise service_unavailable("MODEL_UNAVAILABLE", f"Embedding 调用失败: {exc.__class__.__name__}") from exc
 
-    if provider in ("auto", "ollama") and settings.ollama_base_url:
+    if provider in ("auto", "ollama") and settings.ollama_base_url and settings.ollama_embedding_model:
         base = settings.ollama_base_url.rstrip("/")
         vectors: List[List[float]] = []
         try:
             async with httpx.AsyncClient(timeout=60) as client:
-                for text in texts:
-                    resp = await client.post(
-                        f"{base}/api/embeddings",
-                        json={"model": settings.ollama_embedding_model, "prompt": text},
-                    )
-                    resp.raise_for_status()
-                    vectors.append(resp.json()["embedding"])
+                resp = await client.post(
+                    f"{base}/api/embed",
+                    json={"model": settings.ollama_embedding_model, "input": texts},
+                )
+                resp.raise_for_status()
+                vectors = resp.json().get("embeddings") or []
+                if not vectors:
+                    raise ValueError("Ollama /api/embed 未返回向量")
             return vectors, f"ollama:{settings.ollama_embedding_model}", False
         except Exception as exc:  # noqa: BLE001
             if provider == "ollama":

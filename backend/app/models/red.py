@@ -240,6 +240,21 @@ class SandboxRun(UUIDMixin, TimestampMixin, OrgMixin, Base):
     finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class PlanExecutionQueue(UUIDMixin, TimestampMixin, OrgMixin, Base):
+    """规划级持久执行队列：跨进程租约、重启恢复与全局并发上限的真实载体。"""
+    __tablename__ = "plan_execution_queue"
+    plan_id: Mapped[str] = mapped_column(ForeignKey("agent_plans.id"), nullable=False,
+                                         unique=True, index=True)
+    status: Mapped[str] = mapped_column(String(20), default="queued", index=True)
+    lease_owner: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    lease_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    heartbeat_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    available_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    attempt_count: Mapped[int] = mapped_column(default=0)
+    last_error: Mapped[str] = mapped_column(Text, default="")
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
 class ReportExport(UUIDMixin, TimestampMixin, OrgMixin, Base):
     __tablename__ = "report_exports"
     job_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)

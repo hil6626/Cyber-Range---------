@@ -57,6 +57,34 @@ async def create_record(
               code="CREATED", message="授权已登记")
 
 
+@router.put("/records/{record_id}/scope")
+async def update_scope(record_id: str, payload: dict,
+                       principal: dict = Depends(require_permission("system.authorization.manage")),
+                       db: AsyncSession = Depends(get_db)):
+    """调整授权范围；版本 +1，旧版本规划必须重新审批后才能执行。"""
+    record = (await db.execute(
+        select(AuthorizationRecord).where(
+            AuthorizationRecord.id == record_id,
+            AuthorizationRecord.organization_id == principal["organization_id"])
+    )).scalar_one_or_none()
+    if record is None:
+        from app.core.exceptions import not_found
+        raise not_found("授权记录")
+    scopes = payload.get("operation_scope") or []
+    invalid = [s for s in scopes if s not in authorization_service.ALLOWED_OPERATIONS]
+    if invalid:
+        from app.core.exceptions import validation_error
+        raise validation_error(f"不支持的操作范围: {', '.join(invalid)}")
+    record.operation_scope = list(dict.fromkeys(scopes))
+    record.authorization_version += 1
+    if payload.get("expires_at"):
+        record.expires_at = payload["expires_at"]
+    await db.commit()
+    return ok({"id": record.id, "operation_scope": record.operation_scope,
+               "authorization_version": record.authorization_version},
+              message="授权范围已更新，版本已递增")
+
+
 @router.post("/verify")
 async def verify(
     payload: AuthorizationVerifyRequest,
@@ -68,6 +96,27 @@ async def verify(
         payload.authorization_version, payload.operation,
     )
     return ok(result)
+
+
+@router.post("/records/{record_id}/revoke")
+async def revoke_record(record_id: str,
+                        principal: dict = Depends(require_permission("system.authorization.manage")),
+                        db: AsyncSession = Depends(get_db)):
+    record = (await db.execute(
+        select(AuthorizationRecord).where(
+            AuthorizationRecord.id == record_id,
+            AuthorizationRecord.organization_id == principal["organization_id"])
+    )).scalar_one_or_none()
+    if record is None:
+        from app.core.exceptions import not_found
+        raise not_found("授权记录")
+    record.status = "revoked"
+    record.expires_at = datetime.now(timezone.utc)
+    record.authorization_version += 1
+    await db.commit()
+    return ok({"id": record.id, "status": record.status,
+               "authorization_version": record.authorization_version},
+              message="授权已撤销，后续执行将被拒绝")
 
 
 @router.get("/versions/{asset_id}")

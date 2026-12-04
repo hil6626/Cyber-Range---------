@@ -1,7 +1,7 @@
 """备份与恢复：SQLite 在线备份（真实 sqlite3 backup API）/ PostgreSQL pg_dump。
 
-恢复必须二次确认，并在恢复前自动生成安全备份；PG 在线恢复不在应用内执行，
-返回明确指引，避免半途破坏生产库。
+SQLite 可在应用内恢复到原库；PostgreSQL 只允许恢复到独立的恢复演练库
+（`BACKUP_RESTORE_DATABASE_URL`），不覆盖生产主库。生产主库切换仍由 DBA runbook 执行。
 """
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Optional
 
 from sqlalchemy import select
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -125,7 +126,7 @@ async def restore_backup(db: AsyncSession, principal: dict, backup_id: str, conf
         raise BackupError("备份校验失败，拒绝恢复")
 
     if not settings.database_url.startswith("sqlite"):
-        raise BackupError("PostgreSQL 在线恢复请由 DBA 按 runbook 执行（应用内不执行破坏性恢复）", 501)
+        return await _restore_pg_drill(record, content)
 
     # 恢复前自动备份当前库
     safety = await create_backup(db, principal, "pre_restore")
@@ -137,6 +138,92 @@ async def restore_backup(db: AsyncSession, principal: dict, backup_id: str, conf
     await engine.dispose()
     return {"restored_from": record.id, "safety_backup_id": safety.id,
             "note": "恢复完成；服务已重新建立数据库连接，请刷新页面并复核数据"}
+
+
+async def _restore_pg_drill(record: BackupRecord, content: bytes) -> dict:
+    """把 PostgreSQL 备份恢复到独立演练库，绝不覆盖生产主库。
+
+    这是可验证的恢复演练，不等于生产主库在线切换；生产切换仍由 DBA 执行。
+    """
+    target_url = (settings.backup_restore_database_url or "").strip()
+    if not target_url:
+        raise BackupError(
+            "未配置 BACKUP_RESTORE_DATABASE_URL，PostgreSQL 恢复演练不可用；"
+            "生产主库恢复必须由 DBA 按 runbook 执行",
+            501,
+        )
+    if not target_url.startswith("postgresql"):
+        raise BackupError("BACKUP_RESTORE_DATABASE_URL 必须是 PostgreSQL 连接串")
+    live = make_url(settings.database_url)
+    drill = make_url(target_url)
+    if (drill.database or "") == (live.database or ""):
+        raise BackupError("恢复演练库不能与生产应用库同名，拒绝执行")
+    if "restore" not in (drill.database or "").lower():
+        raise BackupError("恢复演练库名必须包含 restore，避免误连生产库")
+
+    psql = shutil.which("psql")
+    if not psql:
+        raise BackupError("未找到 psql，无法执行 PostgreSQL 恢复演练", 501)
+    args, env = _psql_invocation(psql, target_url)
+    # 先确认目标库可连接，并记录库名；不输出连接串或口令。
+    probe = subprocess.run(
+        args + ["-Atc", "select current_database()"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30, env=env,
+    )
+    if probe.returncode != 0:
+        raise BackupError(f"恢复演练库连接失败: {probe.stderr.decode('utf-8', 'ignore')[:200]}")
+    database_name = probe.stdout.decode("utf-8", "ignore").strip()
+    if database_name == (live.database or ""):
+        raise BackupError("恢复演练库解析后仍与生产应用库同名，拒绝执行")
+
+    with tempfile.TemporaryDirectory(prefix="restore_drill_") as tmp:
+        dump = Path(tmp) / "backup.sql"
+        dump.write_bytes(content)
+        proc = subprocess.run(
+            args + ["--set", "ON_ERROR_STOP=1", "--quiet", "-f", str(dump)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=900, env=env,
+        )
+    if proc.returncode != 0:
+        raise BackupError(f"pg_restore/psql 恢复演练失败: {proc.stderr.decode('utf-8', 'ignore')[:300]}")
+
+    verify = subprocess.run(
+        args + ["-Atc",
+                "select count(*) from information_schema.tables where table_schema='public'"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60, env=env,
+    )
+    if verify.returncode != 0:
+        raise BackupError(f"恢复后校验失败: {verify.stderr.decode('utf-8', 'ignore')[:200]}")
+    table_count = int(verify.stdout.decode("utf-8", "ignore").strip() or "0")
+    if table_count < 10:
+        raise BackupError(f"恢复后表数量异常: {table_count}")
+    version_probe = subprocess.run(
+        args + ["-Atc", "select version_num from alembic_version limit 1"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60, env=env,
+    )
+    alembic_version = version_probe.stdout.decode("utf-8", "ignore").strip() if version_probe.returncode == 0 else ""
+    return {
+        "restored_from": record.id,
+        "mode": "restore_drill",
+        "target_database": database_name,
+        "table_count": table_count,
+        "alembic_version": alembic_version,
+        "checksum": record.checksum,
+        "note": "仅恢复到独立演练库并完成表数量/迁移版本校验；生产主库未被修改",
+    }
+
+
+def _psql_invocation(psql: str, url: str) -> tuple[list[str], dict]:
+    parsed = make_url(url)
+    env = os.environ.copy()
+    if parsed.password:
+        env["PGPASSWORD"] = parsed.password
+    for key in ("sslmode", "sslrootcert", "sslcert", "sslkey"):
+        value = parsed.query.get(key)
+        if isinstance(value, str) and value:
+            env[f"PG{key.upper()}"] = value
+    args = [psql, "-h", parsed.host or "localhost", "-p", str(parsed.port or 5432),
+            "-U", parsed.username or "postgres", "-d", parsed.database or "postgres"]
+    return args, env
 
 
 async def _get(db: AsyncSession, organization_id: str, backup_id: str) -> BackupRecord:

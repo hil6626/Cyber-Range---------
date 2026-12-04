@@ -1,0 +1,38 @@
+{
+  "host": "127.0.0.1",
+  "results": [
+    {
+      "port": 22,
+      "state": "closed",
+      "error": "ConnectionRefusedError",
+      "latency_ms": 2040
+    },
+    {
+      "port": 80,
+      "state": "closed",
+      "error": "ConnectionRefusedError",
+      "latency_ms": 2030
+    },
+    {
+      "port": 443,
+      "state": "closed",
+      "error": "ConnectionRefusedError",
+      "latency_ms": 2031
+    },
+    {
+      "port": 8080,
+      "state": "closed",
+      "error": "ConnectionRefusedError",
+      "latency_ms": 2032
+    },
+    {
+      "port": 18080,
+      "state": "open",
+      "latency_ms": 816,
+      "banner": ""
+    }
+  ],
+  "open_ports": [
+    18080
+  ]
+}

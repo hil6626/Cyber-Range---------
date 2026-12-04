@@ -14,7 +14,7 @@ from alembic import context
 from app.core.config import settings
 from app.models.base import Base
 # 注册全部 ORM 实体，确保 autogenerate 能扫描到表
-from app.models import ai, audit, blue, core, red, system  # noqa: F401
+from app.models import ai, audit, blue, core, extended, red, system  # noqa: F401
 
 config = context.config
 if config.config_file_name is not None:

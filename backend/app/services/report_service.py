@@ -16,7 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import not_found, validation_error
-from app.models.blue import RemediationTask, ReportRecord, RetestRecord, RiskRecord
+from app.models.blue import RemediationRecord, RetestRecord, RiskRecord
 from app.models.red import AgentPlan, Asset, AssetProfile, EvidenceRecord, ReportExport
 from app.models.system import AsyncJob
 from app.services import storage_service
@@ -55,13 +55,15 @@ async def _collect(db: AsyncSession, organization_id: str, filters: dict) -> dic
         risk_stmt = risk_stmt.where(RiskRecord.status == filters["status"])
     if filters.get("severity"):
         risk_stmt = risk_stmt.where(RiskRecord.severity == filters["severity"])
+    if filters.get("asset_id"):
+        risk_stmt = risk_stmt.where(RiskRecord.asset_id == filters["asset_id"])
     risks = (await db.execute(risk_stmt.order_by(RiskRecord.created_at.desc()).limit(1000))).scalars().all()
     risk_ids = [r.id for r in risks]
     remediations = []
     retests = []
     if risk_ids:
         remediations = (await db.execute(
-            select(RemediationTask).where(RemediationTask.risk_id.in_(risk_ids))
+            select(RemediationRecord).where(RemediationRecord.risk_id.in_(risk_ids))
         )).scalars().all()
         retests = (await db.execute(
             select(RetestRecord).where(RetestRecord.risk_id.in_(risk_ids))
@@ -271,3 +273,4 @@ async def get_export(db: AsyncSession, organization_id: str, report_id: str) -> 
     if row is None:
         raise not_found("报告")
     return row
+

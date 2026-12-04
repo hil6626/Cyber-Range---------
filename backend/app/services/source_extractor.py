@@ -204,10 +204,16 @@ verify_idea（仅非侵入式核验思路）、scene_tags、confidence（0~1）�
 
 async def extract_with_llm(db, organization_id: str, path: Path, text: str, repo_url: str) -> Optional[dict]:
     from app.services import model_gateway
-    prompt = EXTRACTION_PROMPT.format(repo_url=repo_url, file_path=str(path), source_code=text[:12000])
+    # 外部模型路径也必须先脱敏：密钥、Token、连接串等不得进入 prompt
+    redacted = _redact(text)
+    prompt = EXTRACTION_PROMPT.format(repo_url=repo_url, file_path=str(path),
+                                      source_code=redacted[:12000])
     try:
-        data = await model_gateway.call_json(db, organization_id, "source_extraction",
-                                            [{"role": "user", "content": prompt}])
+        data = await model_gateway.call_json(
+            db, organization_id, "source_extraction",
+            [{"role": "user", "content": prompt}],
+            data_classification="confidential",
+        )
         if not isinstance(data, dict) or "confidence" not in data:
             return None
         data.setdefault("dependency_list", [])

@@ -1,4 +1,5 @@
 import { Card, Table, Tag, Typography } from 'antd'
+import { Link } from 'react-router-dom'
 import { apiGet } from '../../api/modules'
 import { useFetch } from '../../hooks/useFetch'
 import type { Pagination } from '../../api/types'
@@ -43,7 +44,7 @@ export default function BlueRisks() {
         dataSource={data?.items ?? []}
         pagination={{ pageSize: 10, total: data?.pagination.total ?? 0 }}
         columns={[
-          { title: '标题', dataIndex: 'title' },
+          { title: '标题', dataIndex: 'title', render: (v: string, r: RiskItem) => <Link to={`/blue/risks/${r.id}`}>{v}</Link> },
           {
             title: '等级',
             dataIndex: 'severity',

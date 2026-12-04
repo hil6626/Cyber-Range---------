@@ -1,15 +1,25 @@
-"""身份认证 API：登录、刷新、登出、当前用户。"""
+"""身份认证 API：登录、刷新、登出、当前用户、改密与会话管理。"""
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, Header, Request
+from pydantic import BaseModel, Field
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.dependencies import get_current_principal
 from app.core.responses import ok
-from app.models.core import User
+from app.core.security import hash_password, verify_password
+from app.models.core import LoginSession, User
 from app.schemas.auth import LoginRequest, RefreshRequest, TokenData, UserInfo
 from app.services import auth_service, audit_service
 
 router = APIRouter(prefix="/auth", tags=["身份认证"])
+
+
+class ChangePasswordRequest(BaseModel):
+    old_password: str = Field(min_length=1)
+    new_password: str = Field(min_length=10, max_length=128)
 
 
 @router.post("/login")
@@ -61,3 +71,49 @@ async def me(principal: dict = Depends(get_current_principal)):
         organization_id=user.organization_id, roles=principal["roles"],
         permissions=principal["permissions"],
     ).model_dump())
+
+
+@router.post("/change-password")
+async def change_password(payload: ChangePasswordRequest,
+                          principal: dict = Depends(get_current_principal),
+                          db: AsyncSession = Depends(get_db)):
+    user: User = principal["user"]
+    if not verify_password(payload.old_password, user.password_hash):
+        from app.core.exceptions import validation_error
+        raise validation_error("原密码不正确")
+    user.password_hash = hash_password(payload.new_password)
+    user.token_version += 1
+    await db.execute(
+        update(LoginSession).where(LoginSession.user_id == user.id,
+                                   LoginSession.status == "active")
+        .values(status="revoked")
+    )
+    await db.commit()
+    return ok({"changed": True}, message="密码已更新，所有会话已失效，请重新登录")
+
+
+@router.get("/sessions")
+async def list_sessions(principal: dict = Depends(get_current_principal),
+                        db: AsyncSession = Depends(get_db)):
+    rows = (await db.execute(
+        select(LoginSession).where(LoginSession.user_id == principal["user_id"],
+                                   LoginSession.status == "active")
+        .order_by(LoginSession.expires_at.desc())
+    )).scalars().all()
+    now = datetime.now(timezone.utc)
+    return ok([{"session_id": s.id, "ip_address": s.ip_address, "device_info": s.device_info,
+                "expires_at": s.expires_at,
+                "expired": bool(s.expires_at and s.expires_at < now)}
+               for s in rows])
+
+
+@router.delete("/sessions/{session_id}")
+async def revoke_session(session_id: str, principal: dict = Depends(get_current_principal),
+                         db: AsyncSession = Depends(get_db)):
+    await db.execute(
+        update(LoginSession).where(LoginSession.id == session_id,
+                                   LoginSession.user_id == principal["user_id"])
+        .values(status="revoked")
+    )
+    await db.commit()
+    return ok({"session_id": session_id, "status": "revoked"})

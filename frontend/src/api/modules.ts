@@ -8,3 +8,5 @@ export const apiPatch = <T>(url: string, data?: unknown) =>
   request<T>({ url, method: 'PATCH', data })
 export const apiPut = <T>(url: string, data?: unknown) =>
   request<T>({ url, method: 'PUT', data })
+export const apiDelete = <T>(url: string) =>
+  request<T>({ url, method: 'DELETE' })

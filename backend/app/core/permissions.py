@@ -13,3 +13,12 @@ def require_permission(permission_key: str):
         return principal
 
     return _dependency
+
+
+def require_any_permission(*permission_keys: str):
+    async def _dependency(principal: dict = Depends(get_current_principal)) -> dict:
+        if not any(has_permission(principal["permissions"], key) for key in permission_keys):
+            raise permission_denied("|".join(permission_keys))
+        return principal
+
+    return _dependency

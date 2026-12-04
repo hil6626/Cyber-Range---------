@@ -2,7 +2,7 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import String, DateTime, JSON, ForeignKey, Integer, Text
+from sqlalchemy import Boolean, String, DateTime, JSON, ForeignKey, Integer, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, UUIDMixin, TimestampMixin, OrgMixin
@@ -14,6 +14,8 @@ class ModelProvider(UUIDMixin, TimestampMixin, OrgMixin, Base):
     provider_type: Mapped[str] = mapped_column(String(40), default="openai_compatible")
     base_url: Mapped[str] = mapped_column(String(255), default="")
     credential_ref: Mapped[str] = mapped_column(String(255), default="")
+    data_residency_region: Mapped[str] = mapped_column(String(40), default="")
+    egress_allowed: Mapped[bool] = mapped_column(Boolean, default=False)
     enabled: Mapped[bool] = mapped_column(default=True)
     timeout_seconds: Mapped[int] = mapped_column(default=60)
 
@@ -28,7 +30,7 @@ class ModelConfig(UUIDMixin, TimestampMixin, OrgMixin, Base):
     data_classification: Mapped[str] = mapped_column(String(20), default="internal")  # internal/confidential/public
 
 
-class ModelCallLog(UUIDMixin, OrgMixin, Base):
+class ModelCallLog(UUIDMixin, TimestampMixin, OrgMixin, Base):
     __tablename__ = "model_call_logs"
     model_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
     task_type: Mapped[str] = mapped_column(String(60), default="")
@@ -50,6 +52,12 @@ class KnowledgeRepository(UUIDMixin, TimestampMixin, OrgMixin, Base):
     credential_ref: Mapped[str] = mapped_column(String(255), default="")
     sync_mode: Mapped[str] = mapped_column(String(20), default="incremental")
     enabled: Mapped[bool] = mapped_column(default=True)
+    # 同步范围：逗号分隔的 glob（相对仓库路径）；留空表示使用全局支持的后缀
+    file_include: Mapped[str] = mapped_column(String(500), default="")
+    file_exclude: Mapped[str] = mapped_column(String(500), default="")
+    max_depth: Mapped[int] = mapped_column(default=8)
+    auto_sync: Mapped[bool] = mapped_column(default=False)
+    sync_interval_hours: Mapped[int] = mapped_column(default=24)
     last_commit_sha: Mapped[str] = mapped_column(String(64), default="")
     status: Mapped[str] = mapped_column(String(20), default="active")
     sync_status: Mapped[str] = mapped_column(String(20), default="idle")
@@ -140,3 +148,5 @@ class AgentExperience(UUIDMixin, TimestampMixin, OrgMixin, Base):
     source: Mapped[str] = mapped_column(String(40), default="assessment")
     review_status: Mapped[str] = mapped_column(String(20), default="pending")
     applicable_scope: Mapped[str] = mapped_column(String(120), default="")
+    source_plan_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    created_by: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)

@@ -14,7 +14,28 @@ frontend/*.log
 # 环境与秘密（.env 不得提交）
 .env
 deployment/.env
+deployment/certs/
+*.pem
+*.key
+!deployment/certs/.gitkeep
 
 # 编辑器/系统
 .vscode/
+!.vscode/
+.vscode/*
+!.vscode/tasks.json
 .DS_Store
+.agents/
+
+# 本机工具二进制与大体积运行产物（按需重新下载，不入库）
+backend/tools/
+backend/storage/
+backend/migration_tmp.db
+backend/concurrency_test.db
+backend/*.db-wal
+backend/*.db-shm
+frontend/artifacts/
+
+backend_run.out
+backend_run.err
+backend/migration_check.db*

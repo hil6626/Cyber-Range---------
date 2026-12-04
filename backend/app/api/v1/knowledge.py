@@ -25,7 +25,7 @@ from app.models.ai import (
     SourceCodeChunk,
 )
 from app.models.system import AsyncJob
-from app.services import knowledge_sync_service, rag_service, vector_store
+from app.services import knowledge_sync_service, rag_service, source_extractor, vector_store
 
 router = APIRouter(prefix="/knowledge", tags=["知识库"])
 
@@ -35,6 +35,26 @@ class RepositoryCreate(BaseModel):
     repository_url: str = Field(min_length=3, max_length=500)
     branch: str = "main"
     enabled: bool = True
+    sync_mode: str = Field(default="incremental", pattern="^(incremental|full)$")
+    file_include: str = ""
+    file_exclude: str = ""
+    max_depth: int = Field(default=8, ge=1, le=20)
+    auto_sync: bool = False
+    sync_interval_hours: int = Field(default=24, ge=1, le=720)
+    credential_ref: str = ""
+
+
+class RepositoryUpdate(BaseModel):
+    name: Optional[str] = None
+    branch: Optional[str] = None
+    enabled: Optional[bool] = None
+    sync_mode: Optional[str] = Field(default=None, pattern="^(incremental|full)$")
+    file_include: Optional[str] = None
+    file_exclude: Optional[str] = None
+    max_depth: Optional[int] = Field(default=None, ge=1, le=20)
+    auto_sync: Optional[bool] = None
+    sync_interval_hours: Optional[int] = Field(default=None, ge=1, le=720)
+    credential_ref: Optional[str] = None
 
 
 class ReviewRequest(BaseModel):
@@ -52,7 +72,11 @@ class SyncRequest(BaseModel):
 def _repo_dict(r: KnowledgeRepository) -> dict:
     return {"repository_id": r.id, "name": r.name, "repository_url": r.repository_url,
             "branch": r.branch, "enabled": r.enabled, "sync_status": r.sync_status,
-            "last_sync_at": r.last_sync_at, "last_commit_sha": r.last_commit_sha}
+            "last_sync_at": r.last_sync_at, "last_commit_sha": r.last_commit_sha,
+            "sync_mode": r.sync_mode, "file_include": r.file_include,
+            "file_exclude": r.file_exclude, "max_depth": r.max_depth,
+            "auto_sync": r.auto_sync, "sync_interval_hours": r.sync_interval_hours,
+            "credential_ref": r.credential_ref}
 
 
 @router.get("/repositories")
@@ -75,19 +99,64 @@ async def list_github_repositories(principal: dict = Depends(require_permission(
 async def create_repository(payload: RepositoryCreate,
                             principal: dict = Depends(require_permission("ai.knowledge.sync")),
                             db: AsyncSession = Depends(get_db)):
-    if not (payload.repository_url.startswith("http") or payload.repository_url.startswith("file")
-            or payload.repository_url.startswith("/")):
+    url = payload.repository_url
+    is_local = url.startswith("/") or url.startswith("file") or (
+        len(url) > 2 and url[1] == ":" and url[2] in ("\\", "/"))
+    if not (url.startswith("http") or is_local):
         raise validation_error("仓库地址必须是 GitHub URL 或本地镜像路径")
     repo = KnowledgeRepository(
         organization_id=principal["organization_id"], name=payload.name,
         repository_url=payload.repository_url, branch=payload.branch,
         enabled=payload.enabled, sync_status="idle",
+        sync_mode=payload.sync_mode, file_include=payload.file_include,
+        file_exclude=payload.file_exclude, max_depth=payload.max_depth,
+        auto_sync=payload.auto_sync, sync_interval_hours=payload.sync_interval_hours,
+        credential_ref=payload.credential_ref.strip(),
         created_by=principal["user_id"],
     )
     db.add(repo)
     await db.commit()
     await db.refresh(repo)
     return ok(_repo_dict(repo), code="CREATED")
+
+
+@router.put("/repositories/{repository_id}")
+async def update_repository(repository_id: str, payload: RepositoryUpdate,
+                            principal: dict = Depends(require_permission("ai.knowledge.sync")),
+                            db: AsyncSession = Depends(get_db)):
+    repo = (await db.execute(
+        select(KnowledgeRepository).where(KnowledgeRepository.id == repository_id,
+                                          KnowledgeRepository.organization_id == principal["organization_id"])
+    )).scalar_one_or_none()
+    if repo is None:
+        raise not_found("知识仓库")
+    changes = payload.model_dump(exclude_unset=True)
+    for field, value in changes.items():
+        setattr(repo, field, value)
+    await db.commit()
+    await db.refresh(repo)
+    return ok(_repo_dict(repo), message="仓库配置已更新，下次同步生效")
+
+
+@router.get("/repositories/{repository_id}/jobs")
+async def repository_jobs(repository_id: str, limit: int = Query(default=20, ge=1, le=100),
+                          principal: dict = Depends(require_permission("ai.knowledge.read")),
+                          db: AsyncSession = Depends(get_db)):
+    """同步任务日志：状态、进度、结果与失败原因（本地存储，不外发）。"""
+    jobs = (await db.execute(
+        select(AsyncJob).where(AsyncJob.organization_id == principal["organization_id"],
+                               AsyncJob.job_type == "knowledge_sync")
+        .order_by(AsyncJob.created_at.desc()).limit(limit)
+    )).scalars().all()
+    result = []
+    for job in jobs:
+        payload = job.payload or {}
+        if payload.get("repository_id") != repository_id:
+            continue
+        result.append({"job_id": job.id, "status": job.status, "progress": job.progress,
+                       "message": job.message, "result": job.result,
+                       "created_at": job.created_at, "updated_at": job.updated_at})
+    return ok(result)
 
 
 async def _run_sync_job(org_id: str, repo_id: str, job_id: str, force: bool):
@@ -260,6 +329,28 @@ async def search_source(q: str = Query(min_length=1, max_length=500),
                         db: AsyncSession = Depends(get_db)):
     result = await rag_service.retrieve(db, principal["organization_id"], q, top_k=top_k)
     return ok(result, message="结果仅含已审核知识；低置信线索需人工确认")
+
+
+@router.post("/source-search")
+async def source_search_alias(payload: dict,
+                              principal: dict = Depends(require_permission("ai.source.search")),
+                              db: AsyncSession = Depends(get_db)):
+    """兼容检索台契约：返回 results + 抽取 Prompt 说明，不返回任何攻击载荷。"""
+    query = payload.get("query", "")
+    top_k = min(int(payload.get("top_k", 12)), 50)
+    result = await rag_service.retrieve(db, principal["organization_id"], query, top_k=top_k)
+    results = []
+    for ref in result["references"]:
+        results.append({
+            "document_id": ref.get("document_id"), "file_path": ref.get("file_path"),
+            "snippet": ref.get("snippet", ""), "confidence": ref.get("confidence"),
+            "source_type": ref.get("source_type"), "matched_by": ref.get("matched_by"),
+            "advisory_only": ref.get("advisory_only"),
+        })
+    return ok({"query": query, "results": results, "degraded": result.get("degraded"),
+               "embedding_provider": result.get("embedding_provider"),
+               "stats": result.get("stats"), "extraction_prompt": source_extractor.EXTRACTION_PROMPT,
+               "boundary": "仅检索已审核知识；低置信线索仅作参考，不自动生成验证任务。"})
 
 
 @router.get("/candidates")

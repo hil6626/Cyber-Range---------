@@ -42,7 +42,7 @@ class EvidenceCreate(BaseModel):
 
 class ReportCreate(BaseModel):
     report_type: str = Field(..., min_length=1)
-    format: str = "pdf"
+    format: str = "html"
     filters: Dict[str, Any] = Field(default_factory=dict)
     include_evidence: bool = True
 

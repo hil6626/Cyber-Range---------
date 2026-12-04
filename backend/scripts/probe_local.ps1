@@ -1,6 +1,10 @@
 # Local real HTTP probe: health -> login -> closed-loop read-only endpoints
+param(
+    [string]$BaseUrl = "http://127.0.0.1:18081"
+)
+
 $ErrorActionPreference = "Stop"
-$base = "http://127.0.0.1:8000/api/v1"
+$base = "$BaseUrl/api/v1"
 $results = @()
 
 function Record($name, $code, $note) {
@@ -8,7 +12,7 @@ function Record($name, $code, $note) {
 }
 
 try {
-    $ready = Invoke-RestMethod "http://127.0.0.1:8000/health/ready" -TimeoutSec 10
+    $ready = Invoke-RestMethod "$BaseUrl/health/ready" -TimeoutSec 10
     Record "/health/ready" 200 ($ready | ConvertTo-Json -Compress)
 } catch { Record "/health/ready" 0 $_.Exception.Message }
 
@@ -30,7 +34,6 @@ $gets = @(
     "/red/assets/profiles",
     "/tools",
     "/agents/plans",
-    "/knowledge/extraction-prompt",
     "/assets/topology",
     "/red/attack-graph"
 )

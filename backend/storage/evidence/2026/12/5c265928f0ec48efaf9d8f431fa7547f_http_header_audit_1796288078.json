@@ -1,0 +1,30 @@
+{
+  "url": "http://127.0.0.1:18080/",
+  "status_code": 200,
+  "headers": {
+    "Server": "DemoTarget/1.0 ",
+    "Date": "Thu, 03 Dec 2026 08:54:38 GMT",
+    "Content-Type": "text/html; charset=utf-8",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Length": "70"
+  },
+  "body_preview": "<html><title>Authorized Demo Target</title><h1>demo target</h1></html>",
+  "tls": {},
+  "findings": [
+    {
+      "severity": "low",
+      "category": "missing_csp",
+      "detail": "缺少 Content-Security-Policy"
+    },
+    {
+      "severity": "low",
+      "category": "missing_frame_protection",
+      "detail": "缺少点击劫持防护（X-Frame-Options/CSP frame-ancestors）"
+    },
+    {
+      "severity": "info",
+      "category": "version_disclosure",
+      "detail": "响应暴露服务标识: DemoTarget/1.0"
+    }
+  ]
+}

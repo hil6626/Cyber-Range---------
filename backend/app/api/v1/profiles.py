@@ -15,11 +15,20 @@ router = APIRouter(prefix="/red/assets/profiles", tags=["资产画像"])
 
 
 def _profile_dict(p) -> dict:
+    snapshot = p.snapshot or {}
     return {
-        "profile_id": p.id, "asset_id": p.asset_id, "snapshot": p.snapshot,
+        "profile_id": p.id, "asset_id": p.asset_id, "plan_id": snapshot.get("plan_id", ""),
+        "snapshot": snapshot,
+        "basic_info": snapshot.get("basic_info", {}),
+        "discovery_list": snapshot.get("discovery_list", []),
+        "dependency_list": snapshot.get("dependency_list", []),
+        "risk_list": snapshot.get("risk_list", []),
+        "sandbox_records": snapshot.get("sandbox_records", []),
+        "attempt_history": snapshot.get("attempt_history", []),
+        "review_summary": snapshot.get("review_summary", ""),
         "risk_summary": p.risk_summary, "verification_status": p.verification_status,
         "source": p.source, "version": p.version, "created_at": p.created_at,
-        "updated_at": p.updated_at,
+        "updated_at": p.updated_at, "is_archived": bool(snapshot.get("is_archived", False)),
     }
 
 
@@ -37,6 +46,22 @@ async def upsert_profile(payload: ProfileUpsert,
                          db: AsyncSession = Depends(get_db)):
     p = await profile_service.upsert_profile(db, principal, payload.model_dump())
     return ok(_profile_dict(p), code="CREATED", message="画像已归档")
+
+
+@router.get("/by-asset/{asset_id}")
+async def get_by_asset(asset_id: str,
+                       principal: dict = Depends(require_permission("red.profiles.read")),
+                       db: AsyncSession = Depends(get_db)):
+    from sqlalchemy import select
+    from app.models.red import AssetProfile
+    from app.core.exceptions import not_found
+    profile = (await db.execute(
+        select(AssetProfile).where(AssetProfile.asset_id == asset_id,
+                                   AssetProfile.organization_id == principal["organization_id"])
+    )).scalar_one_or_none()
+    if profile is None:
+        raise not_found("资产画像")
+    return ok(_profile_dict(profile))
 
 
 @router.get("/{profile_id}")

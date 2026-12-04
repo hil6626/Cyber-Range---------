@@ -36,6 +36,8 @@ async def get_current_principal(
 
     roles = await permission_service.load_user_roles(db, user.id)
     permissions = await permission_service.load_user_permissions(db, user.id)
+    # 身份确认后绑定租户上下文：后续查询与写入受 PG 事务级 RLS 约束
+    await set_tenant_context(db, user.organization_id)
     return {
         "user": user,
         "user_id": user.id,

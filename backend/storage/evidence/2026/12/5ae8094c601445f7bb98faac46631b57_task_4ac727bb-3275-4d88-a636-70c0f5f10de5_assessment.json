@@ -1,6 +1,0 @@
-{
-  "matched_knowledge": [],
-  "high_confidence_count": 0,
-  "conclusion": "无高置信线索，当前仅依据资产指纹进行基线核查",
-  "boundary": "仅输出分析结论，不生成利用代码或绕过方法"
-}

@@ -53,7 +53,7 @@ def main() -> int:
                         default=os.getenv("ADMIN_USERNAME") or os.getenv("BOOTSTRAP_ADMIN_USERNAME", "admin"))
     parser.add_argument("--password",
                         default=os.getenv("ADMIN_PASSWORD") or os.getenv("BOOTSTRAP_ADMIN_PASSWORD", ""))
-    parser.add_argument("--expect-version", default="1.1.1")
+    parser.add_argument("--expect-version", default="1.1.2")
     parser.add_argument("--check-connectors", action="store_true",
                         help="对已启用且配置 base_url 的连接器执行健康检查")
     parser.add_argument("--output", default="verification-report.json")
@@ -202,3 +202,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+

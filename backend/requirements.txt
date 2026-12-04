@@ -6,7 +6,7 @@ uvicorn[standard]>=0.30,<1.0
 # 数据层
 sqlalchemy>=2.0.30,<3.0
 greenlet>=3.1,<4.0
-alembic>=1.14,<2.0
+alembic>=1.20.1,<2.0
 psycopg[binary]>=3.2,<4.0          # PostgreSQL 17 生产驱动
 aiosqlite>=0.20,<1.0               # 仅本地开发/演示用 SQLite，生产不使用
 

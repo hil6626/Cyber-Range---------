@@ -1,8 +1,29 @@
-# 后端镜像：Python 3.13 slim，非特权用户运行
-FROM python:3.13-slim
+# Build the security tools with a patched Go standard library and patched modules.
+FROM golang:1.27.4-bookworm AS security-tools-builder
 
 ARG NUCLEI_VERSION=3.11.1
 ARG FFUF_VERSION=2.3.0
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN mkdir -p /out
+
+RUN git clone --depth 1 --branch "v${NUCLEI_VERSION}" https://github.com/projectdiscovery/nuclei.git /src/nuclei \
+    && cd /src/nuclei \
+    && go get golang.org/x/net@v0.60.0 golang.org/x/text@v0.41.0 google.golang.org/grpc@v1.83.2 \
+    && go mod tidy \
+    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/nuclei ./cmd/nuclei/main.go
+
+RUN git clone --depth 1 --branch "v${FFUF_VERSION}" https://github.com/ffuf/ffuf.git /src/ffuf \
+    && cd /src/ffuf \
+    && go get golang.org/x/net@v0.60.0 golang.org/x/text@v0.41.0 \
+    && go mod tidy \
+    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ffuf .
+
+# Runtime image: Python 3.13 slim, running as an unprivileged user.
+FROM python:3.13-slim
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -15,7 +36,7 @@ WORKDIR /app
 # PostgreSQL 17 客户端用于应用内备份/恢复演练；必须与生产 PG 大版本匹配。
 RUN . /etc/os-release \
     && apt-get update \
-    && apt-get install -y --no-install-recommends curl ca-certificates unzip tar gnupg \
+    && apt-get install -y --no-install-recommends curl ca-certificates \
     && install -d /usr/share/postgresql-common/pgdg \
     && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
        -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
@@ -24,13 +45,11 @@ RUN . /etc/os-release \
     && apt-get update \
     && apt-get install -y --no-install-recommends postgresql-client-17 \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd -m app \
-    && curl -fsSL "https://github.com/projectdiscovery/nuclei/releases/download/v${NUCLEI_VERSION}/nuclei_${NUCLEI_VERSION}_linux_amd64.zip" -o /tmp/nuclei.zip \
-    && unzip -q /tmp/nuclei.zip -d /usr/local/bin nuclei \
-    && curl -fsSL "https://github.com/ffuf/ffuf/releases/download/v${FFUF_VERSION}/ffuf_${FFUF_VERSION}_linux_amd64.tar.gz" -o /tmp/ffuf.tar.gz \
-    && tar -xzf /tmp/ffuf.tar.gz -C /usr/local/bin ffuf \
-    && chmod +x /usr/local/bin/nuclei /usr/local/bin/ffuf \
-    && rm -f /tmp/nuclei.zip /tmp/ffuf.tar.gz \
+    && useradd -m app
+
+COPY --from=security-tools-builder /out/nuclei /out/ffuf /usr/local/bin/
+
+RUN chmod +x /usr/local/bin/nuclei /usr/local/bin/ffuf \
     && nuclei -version && ffuf -V
 
 COPY requirements.txt ./

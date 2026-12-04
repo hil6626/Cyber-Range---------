@@ -68,7 +68,7 @@ jobs:
           APP_PASSWORD: stagea-app-pw
           RLS_SQL_PATH: /tmp/enable_rls.sql
         run: |
-          cp deployment/postgres/enable_rls.sql /tmp/enable_rls.sql
+          cp ../deployment/postgres/enable_rls.sql /tmp/enable_rls.sql
           python scripts/apply_rls.py
 
       - name: Verify RLS cross-tenant isolation (verify_rls.py)

@@ -140,10 +140,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Prepare production dependency inputs
+        run: |
+          # Exclude backend/demo_repo, which is an intentionally vulnerable ingestion fixture.
+          mkdir -p "$RUNNER_TEMP/sbom-inputs/frontend" "$RUNNER_TEMP/sbom-inputs/backend"
+          cp frontend/package.json frontend/package-lock.json "$RUNNER_TEMP/sbom-inputs/frontend/"
+          cp backend/requirements.txt "$RUNNER_TEMP/sbom-inputs/backend/"
       - name: Generate SBOM (Syft)
         uses: anchore/sbom-action@v0.17.2
         with:
-          path: .
+          path: ${{ runner.temp }}/sbom-inputs
           format: spdx-json
           output-file: sbom.spdx.json
       - name: Grype SBOM scan

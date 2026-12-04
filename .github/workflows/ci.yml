@@ -17,7 +17,7 @@ jobs:
       OLLAMA_AUTO_START: "false"
       EXECUTION_WORKER_ENABLED: "false"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -38,7 +38,7 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -52,7 +52,7 @@ jobs:
   secrets-scan:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - uses: gitleaks/gitleaks-action@v2
@@ -62,7 +62,7 @@ jobs:
   compose-config:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Validate compose
         working-directory: deployment
         env:
@@ -90,7 +90,7 @@ jobs:
           - context: frontend
             tag: security-platform-frontend:ci
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build image
         run: docker build -t "${{ matrix.tag }}" "${{ matrix.context }}"
       - name: Trivy image scan
@@ -107,7 +107,7 @@ jobs:
     container:
       image: semgrep/semgrep:1.94.0
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Semgrep SAST
         # backend/demo_repo is an intentionally vulnerable ingestion fixture, not production source.
         run: semgrep scan --config p/security-audit --config p/secrets --exclude 'backend/demo_repo/**' --error --sarif --output semgrep.sarif backend frontend/src
@@ -127,7 +127,7 @@ jobs:
       matrix:
         language: [python, javascript-typescript]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: github/codeql-action/init@v3
         with:
           languages: ${{ matrix.language }}
@@ -139,7 +139,7 @@ jobs:
   sbom-and-vuln:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Prepare production dependency inputs
         run: |
           # Exclude backend/demo_repo, which is an intentionally vulnerable ingestion fixture.

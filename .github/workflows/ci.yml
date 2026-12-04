@@ -147,7 +147,7 @@ jobs:
           cp frontend/package.json frontend/package-lock.json "$RUNNER_TEMP/sbom-inputs/frontend/"
           cp backend/requirements.txt "$RUNNER_TEMP/sbom-inputs/backend/"
       - name: Generate SBOM (Syft)
-        uses: anchore/sbom-action@v0.17.2
+        uses: anchore/sbom-action@v0.24.4
         with:
           path: ${{ runner.temp }}/sbom-inputs
           format: spdx-json

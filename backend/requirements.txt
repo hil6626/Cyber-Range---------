@@ -10,7 +10,7 @@ sqlalchemy>=2.0.30,<3.0
 greenlet>=3.1,<4.0
 alembic>=1.14,<2.0
 psycopg[binary]>=3.2,<4.0          # PostgreSQL 17 生产驱动
-aiosqlite>=0.20,<1.0               # 仅本地开发/演示用 SQLite，生产不使用
+aiosqlite>=0.22.1,<1.0               # 仅本地开发/演示用 SQLite，生产不使用
 
 # 数据验证与配置
 pydantic>=2.10,<3.0

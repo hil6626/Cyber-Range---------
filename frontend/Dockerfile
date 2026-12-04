@@ -1,5 +1,5 @@
 # 前端镜像：多阶段构建，Node 编译静态产物，Nginx 托管
-FROM node:22-alpine AS build
+FROM node:26-alpine AS build
 
 WORKDIR /web
 COPY package*.json ./

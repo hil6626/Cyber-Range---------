@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
+import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -385,18 +386,22 @@ def _http_call(host: str, port: int, scheme: str, method: str, path: str,
                headers: Optional[dict] = None, timeout: int = 10,
                body: Optional[bytes] = None) -> tuple[int, List[tuple], bytes, str]:
     """单次真实 HTTP 请求；仅返回有限响应体，避免拉取大文件。"""
-    context = ssl.create_default_context()
-    if scheme == "https":
-        conn = http.client.HTTPSConnection(host, port, timeout=timeout, context=context)
-    else:
-        conn = http.client.HTTPConnection(host, port, timeout=timeout)
-    try:
-        conn.request(method, path, body=body, headers=headers or {})
-        resp = conn.getresponse()
-        data = resp.read(1024 * 1024)
-        return resp.status, list(resp.getheaders()), data, resp.reason
-    finally:
-        conn.close()
+    authority = f"[{host}]" if ":" in host and not host.startswith("[") else host
+    url = f"{scheme}://{authority}:{port}{path}"
+    request_headers = httpx.Headers(headers or {})
+    if "accept-encoding" not in request_headers:
+        request_headers["accept-encoding"] = "identity"
+
+    with httpx.Client(verify=True, follow_redirects=False, trust_env=False, timeout=timeout) as client:
+        with client.stream(method, url, headers=request_headers, content=body) as response:
+            limit = 1024 * 1024
+            data = bytearray()
+            for chunk in response.iter_bytes():
+                if len(data) >= limit:
+                    break
+                data.extend(chunk[:limit - len(data)])
+            return (response.status_code, list(response.headers.multi_items()), bytes(data),
+                    response.reason_phrase)
 
 
 def _header_map(headers: List[tuple]) -> Dict[str, str]:

@@ -153,6 +153,7 @@ jobs:
           fail-build: true
           severity-cutoff: high
           only-fixed: true
+          output-format: table
       - uses: actions/upload-artifact@v4
         if: always()
         with:

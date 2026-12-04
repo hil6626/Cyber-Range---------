@@ -42,7 +42,7 @@ jobs:
 
       - name: Install psql client
         run: |
-          sudo apt-get update -y && sudo apt-get install -y postgresql-client-17
+          sudo apt-get update -y && sudo apt-get install -y postgresql-client
 
       - name: Create app_user and restore database
         run: |

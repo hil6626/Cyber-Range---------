@@ -178,11 +178,51 @@ def test_https_probes_keep_certificate_verification_enabled(monkeypatch):
     monkeypatch.setattr(tool_executor.http.client, "HTTPSConnection", _Connection)
     outcome = asyncio.run(tool_executor._probe_http("example.invalid", 443, {}, 5))
     assert outcome.status == "success"
-
-    tool_executor._http_call("example.invalid", 443, "https", "GET", "/")
-    assert len(contexts) == 2
+    assert len(contexts) == 1
     assert all(context.check_hostname for context in contexts)
     assert all(context.verify_mode == ssl.CERT_REQUIRED for context in contexts)
+
+    client_options = []
+
+    class _Response:
+        status_code = 200
+        reason_phrase = "OK"
+        headers = tool_executor.httpx.Headers({"Content-Type": "text/plain"})
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def iter_bytes(self):
+            yield b"body"
+            yield b"x" * (1024 * 1024)
+
+    class _Client:
+        def __init__(self, **kwargs):
+            client_options.append(kwargs)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def stream(self, *_args, **_kwargs):
+            return _Response()
+
+    monkeypatch.setattr(tool_executor.httpx, "Client", _Client)
+    result = tool_executor._http_call("example.invalid", 443, "https", "GET", "/")
+    assert result[:2] == (200, [("content-type", "text/plain")])
+    assert result[2].startswith(b"body") and len(result[2]) == 1024 * 1024
+    assert result[3] == "OK"
+    assert client_options == [{
+        "verify": True,
+        "follow_redirects": False,
+        "trust_env": False,
+        "timeout": 10,
+    }]
 
 
 def test_behavior_simulation_produces_timeline(http_target):
@@ -222,6 +262,7 @@ def test_sample_static_analysis_detects_pe_header(tmp_path, monkeypatch):
     assert denied.status == "failed" and denied.error_code == "SAMPLE_PATH_DENIED"
 
 
+@pytest.mark.skipif(os.name != "nt", reason="持久化审计当前仅支持 Windows")
 def test_persistence_audit_read_only_windows():
     from app.services.tool_executor import _persistence_audit
 
@@ -234,6 +275,7 @@ def test_persistence_audit_read_only_windows():
     assert data["note"].startswith("只读枚举")
 
 
+@pytest.mark.skipif(os.name != "nt", reason="网络面采集当前依赖 Windows netstat 输出")
 def test_network_posture_metadata_only():
     from app.services.tool_executor import _network_posture
 

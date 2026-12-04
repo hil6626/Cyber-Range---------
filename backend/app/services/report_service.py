@@ -1,6 +1,6 @@
 """报告服务：真实生成 HTML / Markdown / CSV / JSON / PDF 文件并登记哈希。
 
-PDF 使用 reportlab（可选依赖）；未安装时该格式明确失败，不回退成伪造 PDF。
+PDF 使用 requirements 声明的 reportlab；缺失时该格式明确失败，不回退成伪造 PDF。
 报告内容只包含蓝方可见的脱敏字段，不写入凭据与红方内部规划细节。
 """
 from __future__ import annotations
@@ -179,7 +179,7 @@ def _render_pdf(data: dict) -> bytes:
         from reportlab.lib.styles import getSampleStyleSheet
         from reportlab.lib import colors
     except ImportError as exc:
-        raise validation_error("PDF 生成依赖 reportlab 未安装，请使用 HTML/Markdown/CSV 或安装依赖") from exc
+        raise validation_error("PDF 生成依赖 reportlab 未安装，请检查后端依赖安装状态") from exc
 
     pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
     buffer = io.BytesIO()

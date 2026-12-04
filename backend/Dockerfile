@@ -23,7 +23,7 @@ RUN git clone --depth 1 --branch "v${FFUF_VERSION}" https://github.com/ffuf/ffuf
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ffuf .
 
 # Runtime image: Python 3.13 slim, running as an unprivileged user.
-FROM python:3.13-slim
+FROM python:3.15-slim
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

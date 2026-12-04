@@ -3,7 +3,7 @@
 fastapi>=0.115,<1.0
 python-multipart>=0.0.20,<1.0
 uvicorn[standard]>=0.30,<1.0
-httpx>=0.27,<1.0
+httpx>=0.29.0,<1.0
 
 # 数据层
 sqlalchemy>=2.0.30,<3.0
